@@ -1,0 +1,64 @@
+# Déploiement EDUFLOW sur Render.
+# - PostgreSQL : hébergé sur Neon (DATABASE_URL à renseigner, avec SSL).
+# - API Express : service web Node.
+# - Frontend React/Vite : site statique avec repli SPA.
+services:
+  - type: web
+    name: eduflow-school-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: cd back && npm ci && npm run build
+    startCommand: cd back && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # Ne pas définir NODE_ENV ici : Render applique déjà « production » à
+      # l'exécution, et la valeur au build ferait sauter les devDependencies
+      # (typescript), donc `npm run build` échouerait.
+      # Render est derrière un proxy : nécessaire pour l'IP réelle des clients.
+      - key: TRUST_PROXY
+        value: "true"
+      # Chaîne de connexion Neon (host -pooler recommandé), ex. :
+      # postgresql://user:motdepasse@ep-xxx-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      - key: PGSSL
+        value: "true"
+      - key: PG_POOL_SIZE
+        value: "5"
+      # Secret de signature des jetons, généré par Render au premier déploiement.
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: AUTH_TTL
+        value: "43200"
+      # URL exacte du frontend, sans slash final (ex. https://eduflow-school-web.onrender.com).
+      - key: CORS_ORIGIN
+        sync: false
+
+  - type: web
+    name: eduflow-school-web
+    runtime: static
+    branch: main
+    buildCommand: cd frontend && npm ci && npm run build
+    staticPublishPath: frontend/dist
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # URL complète de l'API, avec le suffixe /api.
+      - key: VITE_API_URL
+        sync: false
+      # Délai avant bascule en mode local ; allongé pour les démarrages à froid.
+      - key: VITE_SERVER_TIMEOUT
+        value: "15000"
+    routes:
+      # Repli SPA : /login, /dashboard, etc. servent index.html.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable

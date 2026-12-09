@@ -83,3 +83,19 @@ npm start --prefix frontend
 L'interface compilée est alors servie sur `http://localhost:5173` et `/api` reste proxifié vers le backend.
 
 La documentation détaillée des routes, variables d'environnement et limites de sécurité se trouve dans `back/README.md`.
+
+## Déploiement (Neon + Render)
+
+Le fichier `render.yaml` décrit deux services : l'API Express (`eduflow-school-api`) et le frontend statique (`eduflow-school-web`). PostgreSQL est hébergé sur Neon.
+
+1. **Neon** — créez un projet, puis copiez la chaîne de connexion *pooled* (`...-pooler...neon.tech`) en conservant `?sslmode=require`.
+2. **GitHub** — poussez le dépôt avec `render.yaml` sur la branche `main`.
+3. **Render** — *New → Blueprint*, sélectionnez le dépôt, puis renseignez les variables demandées :
+   - API : `DATABASE_URL` (chaîne Neon copiée).
+   - API : `CORS_ORIGIN` = URL du frontend, sans slash final (ex. `https://eduflow-school-web.onrender.com`).
+   - Frontend : `VITE_API_URL` = URL de l'API suivie de `/api` (ex. `https://eduflow-school-api.onrender.com/api`).
+   - `AUTH_SECRET` est généré par Render et `PGSSL=true` est déjà défini ; Render applique `NODE_ENV=production` à l'exécution.
+
+Le schéma PostgreSQL et le compte `admin` / `admin123` sont créés automatiquement au premier démarrage de l'API. Vérifiez `https://<api>.onrender.com/api/health`, puis connectez-vous et changez le mot de passe.
+
+Limites connues : sur l'offre gratuite, le service s'endort après 15 minutes d'inactivité (démarrage à froid de plusieurs dizaines de secondes), et l'API ne doit tourner qu'en **une seule instance** — l'état est chargé en mémoire et réécrit en entier à chaque mutation.
