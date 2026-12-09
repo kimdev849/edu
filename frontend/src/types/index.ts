@@ -458,6 +458,9 @@ export interface SchoolSettings {
   rolePermissions: Record<Role, PermissionKey[]>;
 }
 
+/** Paramètres d'identité utilisés dans les documents imprimés (sans les permissions). */
+export type SchoolIdentity = Omit<SchoolSettings, 'rolePermissions'>;
+
 export interface Establishment {
   id: string;
   name: string;

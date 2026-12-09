@@ -14,7 +14,8 @@ export interface AttendanceFilters {
 
 export interface AttendanceSessionEntry {
   student: Student;
-  status: AttendanceStatus;
+  /** `null` tant que l'appel n'a pas été enregistré pour cet élève. */
+  status: AttendanceStatus | null;
   minutesLate: number;
   justification: string;
   recordId?: string;
@@ -36,7 +37,7 @@ const localAttendanceService = {
         const record = db.attendance.find((item) => item.studentId === student.id && item.date === date);
         return {
           student,
-          status: record?.status ?? 'present',
+          status: record?.status ?? null,
           minutesLate: record?.minutesLate ?? 0,
           justification: record?.justification ?? '',
           recordId: record?.id,

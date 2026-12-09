@@ -4,7 +4,7 @@ import { getDb, saveDb } from '../db/store';
 import { currentUser, requireAuth, requirePermission } from '../middleware/auth';
 import { asyncHandler, assert, notFound } from '../middleware/http';
 import { logActivity } from '../services/activity';
-import { nextMatricule, normalize, todayIso, uid } from '../utils/format';
+import { isFutureDate, isIsoDate, nextMatricule, normalize, todayIso, uid } from '../utils/format';
 import { buildStudentAccount, enrollStudentFinances } from '../utils/finance';
 
 export const studentsRouter = Router();
@@ -147,6 +147,12 @@ studentsRouter.post(
     );
     assert(typeof input.lastName === 'string' && input.lastName.trim(), 400, 'Le nom est obligatoire.');
     assert(input.gender === 'M' || input.gender === 'F', 400, 'Le sexe doit être « M » ou « F ».');
+    assert(
+      isIsoDate(input.birthDate),
+      400,
+      'La date de naissance est obligatoire au format AAAA-MM-JJ.',
+    );
+    assert(!isFutureDate(input.birthDate), 400, 'La date de naissance ne peut pas être dans le futur.');
 
     const db = getDb();
     const student: Student = {
@@ -185,6 +191,14 @@ studentsRouter.put(
     const index = db.students.findIndex((item) => item.id === req.params.id);
     assert(index !== -1, 404, 'Élève introuvable.');
     const input = (req.body ?? {}) as Partial<Student>;
+    if (input.birthDate !== undefined) {
+      assert(
+        isIsoDate(input.birthDate),
+        400,
+        'La date de naissance est obligatoire au format AAAA-MM-JJ.',
+      );
+      assert(!isFutureDate(input.birthDate), 400, 'La date de naissance ne peut pas être dans le futur.');
+    }
     const { id: _id, matricule: _matricule, createdAt: _createdAt, history: _history, ...updates } = input;
     void _id;
     void _matricule;

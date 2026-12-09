@@ -1,13 +1,51 @@
 import { useEffect, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { WifiOff } from 'lucide-react';
 import { Sidebar } from '@/layouts/Sidebar';
 import { Topbar } from '@/layouts/Topbar';
 import { useServerStatus } from '@/hooks/useServerStatus';
 
+/** Titre d'onglet par section. Les chemins les plus spécifiques passent en premier. */
+const PAGE_TITLES: Array<[string, string]> = [
+  ['/students', 'Élèves'],
+  ['/staff', 'Personnel'],
+  ['/academics/grades', 'Notes'],
+  ['/academics/rankings', 'Classements'],
+  ['/academics/report-cards', 'Bulletins'],
+  ['/academics', 'Scolarité'],
+  ['/attendance', 'Présences'],
+  ['/timetable', 'Emploi du temps'],
+  ['/discipline', 'Discipline'],
+  ['/finance/facturation', 'Facturation'],
+  ['/finance/recus', 'Reçus'],
+  ['/finance/tarification', 'Tarification'],
+  ['/finance/echeanciers', 'Échéanciers'],
+  ['/finance/reductions', 'Réductions'],
+  ['/finance/paiements', 'Paiements'],
+  ['/finance/dettes', 'Dettes'],
+  ['/finance/depenses', 'Dépenses'],
+  ['/finance/caisse', 'Caisse'],
+  ['/finance/rapports', 'Rapports financiers'],
+  ['/finance', 'Finances'],
+  ['/documents', 'Documents'],
+  ['/settings/utilisateurs', 'Utilisateurs'],
+  ['/settings/roles', 'Rôles et permissions'],
+  ['/settings/impression', 'Impression'],
+  ['/settings', 'Paramètres'],
+  ['/etablissements', 'Établissements'],
+];
+
 export function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { status } = useServerStatus();
+  const location = useLocation();
+
+  useEffect(() => {
+    const match = PAGE_TITLES.find(
+      ([path]) => location.pathname === path || location.pathname.startsWith(`${path}/`),
+    );
+    document.title = `${match?.[1] ?? 'Tableau de bord'} · EDUFLOW`;
+  }, [location.pathname]);
 
   useEffect(() => {
     if (!mobileOpen) return;

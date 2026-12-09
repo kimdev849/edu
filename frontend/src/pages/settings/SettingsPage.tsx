@@ -6,6 +6,9 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input, Select } from '@/components/ui/Input';
+import { CityInput } from '@/components/forms/CityInput';
+import { CountrySelect } from '@/components/forms/CountrySelect';
+import { PhoneInput, isValidPhone } from '@/components/forms/PhoneInput';
 import { Toggle } from '@/components/ui/Toggle';
 import { Badge } from '@/components/ui/Badge';
 import { useAuth } from '@/hooks/useAuth';
@@ -13,7 +16,7 @@ import { useConfirm } from '@/hooks/useConfirm';
 import { useToast } from '@/hooks/useToast';
 import { settingsService } from '@/services/settings.service';
 import { databaseService } from '@/services/database.service';
-import { downloadBlob, todayIso } from '@/utils/format';
+import { configureDateFormat, downloadBlob, todayIso } from '@/utils/format';
 
 const CURRENCIES = ['FCFA', 'EUR', 'USD', 'CAD', 'MAD', 'XOF'];
 
@@ -81,6 +84,10 @@ export function SettingsPage() {
       toast.error('Le nom et le sigle de l’établissement sont obligatoires.');
       return;
     }
+    if (form.phone.trim() && !isValidPhone(form.phone)) {
+      toast.error('Le numéro de téléphone doit contenir entre 6 et 15 chiffres.');
+      return;
+    }
     setSaving(true);
     try {
       const saved = await settingsService.update({
@@ -99,6 +106,7 @@ export function SettingsPage() {
         dateFormat: form.dateFormat,
       });
       setForm(saved);
+      configureDateFormat(saved.dateFormat);
       toast.success('Les paramètres de l’établissement ont été enregistrés.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Enregistrement impossible.');
@@ -232,9 +240,26 @@ export function SettingsPage() {
               onChange={(event) => set('address', event.target.value)}
               disabled={!canManage}
             />
-            <Input label="Ville" value={form.city} onChange={(event) => set('city', event.target.value)} disabled={!canManage} />
-            <Input label="Pays" value={form.country} onChange={(event) => set('country', event.target.value)} disabled={!canManage} />
-            <Input label="Téléphone" type="tel" value={form.phone} onChange={(event) => set('phone', event.target.value)} disabled={!canManage} />
+            <CityInput
+              label="Ville"
+              country={form.country}
+              value={form.city}
+              onChange={(value) => set('city', value)}
+              disabled={!canManage}
+            />
+            <CountrySelect
+              label="Pays"
+              value={form.country}
+              onChange={(value) => set('country', value)}
+              disabled={!canManage}
+            />
+            <PhoneInput
+              label="Téléphone"
+              country={form.country}
+              value={form.phone}
+              onChange={(value) => set('phone', value)}
+              disabled={!canManage}
+            />
             <Input label="E-mail" type="email" value={form.email} onChange={(event) => set('email', event.target.value)} disabled={!canManage} />
             <Input
               label="Site web"

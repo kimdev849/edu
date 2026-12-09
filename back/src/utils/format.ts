@@ -35,7 +35,8 @@ export function formatDate(value: string | Date | null | undefined): string {
   if (!value) return '—';
   const d = toDate(value);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  // Format fixe JJ/MM/AAAA : indépendant de la locale du serveur.
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 }
 
 export function formatDateLong(value: string | Date | null | undefined): string {
@@ -59,6 +60,21 @@ export function formatDateTime(value: string | Date | null | undefined): string 
 
 export function formatTimeRange(start: string, end: string): string {
   return `${start.replace(':', 'h')} – ${end.replace(':', 'h')}`;
+}
+
+/** Vérifie qu'une chaîne est une date ISO (AAAA-MM-JJ) réellement valide. */
+export function isIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  return !Number.isNaN(toDate(value).getTime());
+}
+
+/** Vrai si la date ISO est postérieure à aujourd'hui (comparaison en jour local). */
+export function isFutureDate(value: string): boolean {
+  const date = toDate(value);
+  if (Number.isNaN(date.getTime())) return false;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return date.getTime() > today.getTime();
 }
 
 export function todayIso(): string {

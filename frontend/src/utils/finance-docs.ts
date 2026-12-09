@@ -1,4 +1,4 @@
-import type { SchoolSettings } from '@/types';
+import type { SchoolIdentity } from '@/types';
 import type { InvoiceRowModel, PaymentRowModel } from '@/services/finance.service';
 import { formatCurrency, formatDate, formatDateTime } from '@/utils/format';
 
@@ -10,11 +10,11 @@ function esc(value: unknown): string {
     .replace(/"/g, '&quot;');
 }
 
-function header(settings: SchoolSettings, documentTitle: string): string {
+function header(settings: SchoolIdentity, documentTitle: string): string {
   return `
     <header class="doc-header">
       <div class="school">
-        <h1>${esc(settings.name || 'EDUFLOW')}</h1>
+        ${settings.name ? `<h1>${esc(settings.name)}</h1>` : ''}
         <p>${esc(settings.address || '')}${settings.city ? ` — ${esc(settings.city)}` : ''}</p>
         <p>${settings.phone ? `Tél. ${esc(settings.phone)}` : ''}${settings.email ? ` · ${esc(settings.email)}` : ''}</p>
         ${settings.printHeader ? `<p class="muted">${esc(settings.printHeader)}</p>` : ''}
@@ -27,9 +27,9 @@ function header(settings: SchoolSettings, documentTitle: string): string {
   `;
 }
 
-function footer(settings: SchoolSettings): string {
+function footer(settings: SchoolIdentity): string {
   return `<footer class="doc-footer">
-    <span>${esc(settings.printFooter || 'Document généré par EDUFLOW')}</span>
+    <span>${esc(settings.printFooter || '')}</span>
     <span>${esc(settings.website || '')}</span>
   </footer>`;
 }
@@ -79,7 +79,7 @@ export function openPrintWindow(title: string, body: string): void {
 
 export function buildInvoiceHtml(
   row: InvoiceRowModel,
-  settings: SchoolSettings,
+  settings: SchoolIdentity,
   yearName: string,
   categoryName: string,
 ): string {
@@ -132,7 +132,7 @@ export function buildInvoiceHtml(
 
 export function buildReceiptHtml(
   payment: PaymentRowModel,
-  settings: SchoolSettings,
+  settings: SchoolIdentity,
   yearName: string,
 ): string {
   return `

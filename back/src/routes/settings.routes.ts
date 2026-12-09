@@ -32,6 +32,55 @@ settingsRouter.get(
 
 settingsRouter.use(requireAuth);
 
+// Identité de l'établissement nécessaire aux documents imprimés (bulletins,
+// certificats, reçus, listes). Accessible à tout utilisateur authentifié, sans
+// exposer les permissions ni les autres réglages sensibles.
+settingsRouter.get(
+  '/identity',
+  asyncHandler(async (_req, res) => {
+    const {
+      name,
+      shortName,
+      type,
+      address,
+      city,
+      country,
+      phone,
+      email,
+      website,
+      director,
+      logo,
+      currency,
+      motto,
+      dateFormat,
+      printHeader,
+      printFooter,
+      paperSize,
+      showLogoOnDocuments,
+    } = getDb().settings;
+    res.json({
+      name,
+      shortName,
+      type,
+      address,
+      city,
+      country,
+      phone,
+      email,
+      website,
+      director,
+      logo,
+      currency,
+      motto,
+      dateFormat,
+      printHeader,
+      printFooter,
+      paperSize,
+      showLogoOnDocuments,
+    });
+  }),
+);
+
 settingsRouter.get(
   '/',
   requirePermission('settings.view'),

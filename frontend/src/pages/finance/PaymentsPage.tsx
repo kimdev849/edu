@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Ban, CalendarDays, CheckCircle2, Download, Printer, Wallet } from 'lucide-react';
 import type { AcademicYear, PaymentMethod } from '@/types';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -37,6 +38,16 @@ export function PaymentsPage() {
   const [filters, setFilters] = useState({ search: '', method: '', from: '', to: '' });
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [cancelling, setCancelling] = useState<PaymentRowModel | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Raccourci « Encaisser un paiement » : ouvre directement le formulaire.
+  useEffect(() => {
+    if (searchParams.get('new') !== '1') return;
+    if (canManage) setPaymentOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('new');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, canManage]);
 
   useEffect(() => {
     let active = true;

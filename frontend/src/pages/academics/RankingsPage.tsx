@@ -63,7 +63,7 @@ export function RankingsPage() {
   const selectedTerm = terms.find((item) => item.id === termId);
 
   const stats = useMemo(() => {
-    const graded = ranking.filter((row) => row.average > 0);
+    const graded = ranking.filter((row) => row.hasGrades);
     const total = graded.reduce((sum, row) => sum + row.average, 0);
     return {
       average: graded.length > 0 ? total / graded.length : 0,
@@ -124,18 +124,18 @@ export function RankingsPage() {
       align: 'right',
       render: (row) => (
         <span className={cn('text-sm font-semibold', mentionClass(row.average))}>
-          {row.average > 0 ? row.average.toFixed(2) : '—'} <span className="text-[11px] font-normal text-slate-400">/ 20</span>
+          {row.hasGrades ? row.average.toFixed(2) : '—'} <span className="text-[11px] font-normal text-slate-400">/ 20</span>
         </span>
       ),
     },
-    { key: 'mention', header: 'Mention', render: (row) => <span className="text-xs text-slate-600">{row.average > 0 ? mention(row.average) : '—'}</span> },
+    { key: 'mention', header: 'Mention', render: (row) => <span className="text-xs text-slate-600">{row.hasGrades ? mention(row.average) : '—'}</span> },
     {
       key: 'decision',
       header: 'Décision',
       align: 'center',
       render: (row) => (
-        <Badge tone={row.average >= 10 ? 'success' : row.average > 0 ? 'danger' : 'neutral'}>
-          {row.average >= 10 ? 'Admis' : row.average > 0 ? 'Insuffisant' : 'Non évalué'}
+        <Badge tone={!row.hasGrades ? 'neutral' : row.average >= 10 ? 'success' : 'danger'}>
+          {!row.hasGrades ? 'Non évalué' : row.average >= 10 ? 'Admis' : 'Insuffisant'}
         </Badge>
       ),
     },
@@ -201,19 +201,19 @@ export function RankingsPage() {
             <div className="rounded-lg border border-line bg-white p-4 shadow-card">
               <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Moyenne de la classe</p>
               <p className="mt-1.5 text-[22px] font-semibold tracking-tight text-navy-900 tabular">
-                {stats.average > 0 ? stats.average.toFixed(2) : '—'}
+                {stats.graded > 0 ? stats.average.toFixed(2) : '—'}
                 <span className="text-sm font-normal text-muted"> / 20</span>
               </p>
               <p className="mt-2 text-2xs text-slate-400">{stats.graded} élève(s) évalué(s)</p>
             </div>
             <div className="rounded-lg border border-line bg-white p-4 shadow-card">
               <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Meilleure moyenne</p>
-              <p className="mt-1.5 text-[22px] font-semibold tracking-tight text-amber-700 tabular">{stats.best > 0 ? stats.best.toFixed(2) : '—'}</p>
+              <p className="mt-1.5 text-[22px] font-semibold tracking-tight text-amber-700 tabular">{stats.graded > 0 ? stats.best.toFixed(2) : '—'}</p>
               <p className="mt-2 text-2xs text-slate-400">{ranking[0] ? `${ranking[0].student.firstName} ${ranking[0].student.lastName}` : '—'}</p>
             </div>
             <div className="rounded-lg border border-line bg-white p-4 shadow-card">
               <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Taux de réussite</p>
-              <p className="mt-1.5 text-[22px] font-semibold tracking-tight text-emerald-700 tabular">{stats.graded > 0 ? Math.round((stats.passing / stats.graded) * 100) : 0} %</p>
+              <p className="mt-1.5 text-[22px] font-semibold tracking-tight text-emerald-700 tabular">{stats.graded > 0 ? `${Math.round((stats.passing / stats.graded) * 100)} %` : '—'}</p>
               <p className="mt-2 text-2xs text-slate-400">{stats.passing} élève(s) ≥ 10/20</p>
             </div>
             <div className="rounded-lg border border-line bg-white p-4 shadow-card">

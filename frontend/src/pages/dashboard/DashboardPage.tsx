@@ -142,7 +142,7 @@ export function DashboardPage() {
     {
       label: 'Encaisser un paiement',
       description: 'Enregistrer un règlement',
-      to: '/finance/paiements',
+      to: '/finance/paiements?new=1',
       icon: CreditCard,
       allowed: can('finance.view'),
     },

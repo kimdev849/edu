@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FileBadge, FileText, Printer, Receipt, Users } from 'lucide-react';
-import type { AcademicYear, AcademicYear as YearType, SchoolClass, SchoolSettings, Student } from '@/types';
+import type { AcademicYear, AcademicYear as YearType, SchoolClass, SchoolIdentity, Student } from '@/types';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -27,7 +27,7 @@ export function DocumentsPage() {
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
-  const [settings, setSettings] = useState<SchoolSettings | null>(null);
+  const [settings, setSettings] = useState<SchoolIdentity | null>(null);
   const [studentId, setStudentId] = useState('');
   const [classId, setClassId] = useState('');
   const [paymentId, setPaymentId] = useState('');
@@ -42,7 +42,7 @@ export function DocumentsPage() {
       academicsService.listClasses(),
       academicsService.listYears(),
       paymentsRequest,
-      settingsService.getPublic(),
+      settingsService.getIdentity(),
     ]).then(([studentList, classList, yearList, paymentList, schoolSettings]) => {
       if (!active) return;
       const sorted = studentList.sort((a, b) => a.lastName.localeCompare(b.lastName));
@@ -80,14 +80,26 @@ export function DocumentsPage() {
 
   const canPrint = docType === 'certificat' ? Boolean(student) : docType === 'recu' ? Boolean(payment) : classStudents.length > 0;
 
+  const schoolName = settings?.name?.trim() ?? '';
+  const identityLine = [settings?.address, settings?.city].filter((value) => value && value.trim()).join(' · ');
+  const contactLine = [identityLine, settings?.phone ? `Tél. ${settings.phone}` : ''].filter(Boolean).join(' · ');
+  // Une ville non renseignée ne doit jamais produire « Fait à , le … ».
+  const placeAndDate = settings?.city?.trim()
+    ? `Fait à ${settings.city.trim()}, le ${formatDateLong(todayIso())}`
+    : `Fait le ${formatDateLong(todayIso())}`;
+
   const header = settings ? (
     <header className="border-b-2 border-navy-900 pb-3 text-center">
-      <p className="text-[10px] uppercase tracking-[0.16em] text-slate-500">{settings.country} · {settings.type}</p>
-      <h1 className="mt-1 text-lg font-bold uppercase tracking-wide text-navy-900">{settings.name}</h1>
-      <p className="mt-0.5 text-[10px] text-slate-500">{settings.printHeader}</p>
-      <p className="text-[10px] text-slate-500">
-        {settings.address} · {settings.city} · Tél. {settings.phone}
-      </p>
+      {[settings.country, settings.type].some((value) => value && value.trim()) ? (
+        <p className="text-[10px] uppercase tracking-[0.16em] text-slate-500">
+          {[settings.country, settings.type].filter((value) => value && value.trim()).join(' · ')}
+        </p>
+      ) : null}
+      {schoolName ? (
+        <h1 className="mt-1 text-lg font-bold uppercase tracking-wide text-navy-900">{schoolName}</h1>
+      ) : null}
+      {settings.printHeader ? <p className="mt-0.5 text-[10px] text-slate-500">{settings.printHeader}</p> : null}
+      {contactLine ? <p className="text-[10px] text-slate-500">{contactLine}</p> : null}
     </header>
   ) : null;
 
@@ -236,8 +248,9 @@ export function DocumentsPage() {
                   </p>
                   <div className="mt-10 space-y-4 text-sm leading-relaxed text-slate-700">
                     <p>
-                      Je soussigné(e), <span className="font-semibold">{settings.director}</span>, directeur(trice) de{' '}
-                      <span className="font-semibold">{settings.name}</span>, atteste que l’élève :
+                      Je soussigné(e){settings.director ? <>, <span className="font-semibold">{settings.director}</span></> : null},
+                      directeur(trice) de <span className="font-semibold">{schoolName || 'l’établissement'}</span>, atteste
+                      que l’élève :
                     </p>
                     <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-4">
                       <dl className="grid gap-2 sm:grid-cols-2">
@@ -278,10 +291,10 @@ export function DocumentsPage() {
                     </p>
                   </div>
                   <div className="mt-14 flex items-end justify-between text-[11px] text-slate-500">
-                    <p>Fait à {settings.city}, le {formatDateLong(todayIso())}</p>
+                    <p>{placeAndDate}</p>
                     <div className="text-center">
                       <p className="font-semibold text-slate-700">Le Directeur</p>
-                      <p className="mt-10 border-t border-slate-300 pt-1">{settings.director}</p>
+                      <p className="mt-10 border-t border-slate-300 pt-1">{settings.director || ''}</p>
                     </div>
                   </div>
                 </div>
@@ -326,11 +339,11 @@ export function DocumentsPage() {
                     </p>
                   </div>
                   <p className="mt-6 text-sm text-slate-700">
-                    Reçu la somme mentionnée ci-dessus pour le compte de {settings.name}. Ce reçu ne vaut qu’en
-                    complément du dossier de scolarité.
+                    Reçu la somme mentionnée ci-dessus{schoolName ? ` pour le compte de ${schoolName}` : ''}. Ce reçu ne
+                    vaut qu’en complément du dossier de scolarité.
                   </p>
                   <div className="mt-14 flex items-end justify-between text-[11px] text-slate-500">
-                    <p>Fait à {settings.city}, le {formatDateLong(todayIso())}</p>
+                    <p>{placeAndDate}</p>
                     <div className="text-center">
                       <p className="font-semibold text-slate-700">Le Comptable</p>
                       <p className="mt-10 border-t border-slate-300 pt-1">{payment.recordedBy}</p>
@@ -374,18 +387,20 @@ export function DocumentsPage() {
                     </tbody>
                   </table>
                   <div className="mt-12 flex items-end justify-between text-[11px] text-slate-500">
-                    <p>Fait à {settings.city}, le {formatDateLong(todayIso())}</p>
+                    <p>{placeAndDate}</p>
                     <div className="text-center">
                       <p className="font-semibold text-slate-700">Le Directeur</p>
-                      <p className="mt-10 border-t border-slate-300 pt-1">{settings.director}</p>
+                      <p className="mt-10 border-t border-slate-300 pt-1">{settings.director || ''}</p>
                     </div>
                   </div>
                 </div>
               ) : null}
 
-              <footer className="mt-8 border-t border-slate-200 pt-2 text-center text-[9px] text-slate-400">
-                {settings.printFooter}
-              </footer>
+              {settings.printFooter ? (
+                <footer className="mt-8 border-t border-slate-200 pt-2 text-center text-[9px] text-slate-400">
+                  {settings.printFooter}
+                </footer>
+              ) : null}
             </div>
           )}
         </div>

@@ -28,8 +28,9 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  // Aucun identifiant de démonstration n'est prérempli : les champs partent vides.
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -223,7 +224,8 @@ export function LoginPage() {
           </div>
 
           <p className="mb-7 text-sm text-slate-500">
-            Accédez à votre espace de gestion de {settings.shortName}.
+            Accédez à votre espace de gestion
+            {settings.shortName?.trim() ? ` de ${settings.shortName.trim()}` : ''}.
           </p>
 
           <form

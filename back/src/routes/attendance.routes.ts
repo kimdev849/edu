@@ -28,7 +28,9 @@ attendanceRouter.get(
         );
         return {
           student,
-          status: record?.status ?? 'present',
+          // Aucun appel enregistré : le statut reste vide. Présélectionner
+          // « présent » ferait croire que l'appel a déjà été effectué.
+          status: record?.status ?? null,
           minutesLate: record?.minutesLate ?? 0,
           justification: record?.justification ?? '',
           recordId: record?.id,
@@ -55,6 +57,14 @@ attendanceRouter.post(
     assert(typeof body.classId === 'string' && body.classId, 400, 'La classe est obligatoire.');
     assert(typeof body.date === 'string' && body.date, 400, 'La date est obligatoire.');
     assert(Array.isArray(body.entries), 400, 'Le tableau « entries » est obligatoire.');
+    const STATUSES: AttendanceStatus[] = ['present', 'absent', 'retard', 'justifie'];
+    body.entries.forEach((entry) => {
+      assert(
+        STATUSES.includes(entry.status),
+        400,
+        'Chaque élève doit avoir un statut de présence valide (présent, absent, retard ou justifié).',
+      );
+    });
 
     const db = getDb();
     const actor = currentUser(res).name;

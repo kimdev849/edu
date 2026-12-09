@@ -34,7 +34,7 @@ import { academicsService } from '@/services/academics.service';
 import { dashboardService } from '@/services/dashboard.service';
 import { settingsService } from '@/services/settings.service';
 import { findCurrentAcademicYear } from '@/utils/academic';
-import { cn, normalize } from '@/utils/format';
+import { cn, configureDateFormat, normalize } from '@/utils/format';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -206,6 +206,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
       can('academics.view') ? academicsService.listYears().catch(() => []) : Promise.resolve([]),
     ]).then(([settings, years]) => {
       if (!active) return;
+      configureDateFormat(settings?.dateFormat);
       const currentYear = findCurrentAcademicYear(years);
       setContext({
         establishment: settings?.name ?? user.establishmentName ?? '',
@@ -414,7 +415,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
                 <div className="p-2">
                   {[
                     { label: 'Inscrire un élève', to: '/students?new=1', icon: UserPlus },
-                    { label: 'Encaisser un paiement', to: '/finance/paiements', icon: CreditCard },
+                    { label: 'Encaisser un paiement', to: '/finance/paiements?new=1', icon: CreditCard },
                     { label: 'Faire l’appel d’une classe', to: '/attendance', icon: CalendarCheck },
                     { label: 'Saisir les notes', to: '/academics/grades', icon: ClipboardCheck },
                   ].map((entry) => {

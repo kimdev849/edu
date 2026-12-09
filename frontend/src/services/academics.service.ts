@@ -42,6 +42,8 @@ export interface ReportCardData {
   results: SubjectResult[];
   average: number;
   totalCoefficients: number;
+  /** Faux si aucune note n'a été saisie pour ce trimestre. */
+  hasGrades: boolean;
   rank: number;
   classSize: number;
   attendance: { present: number; absent: number; late: number; justified: number; rate: number; total: number };
@@ -49,7 +51,8 @@ export interface ReportCardData {
   mainTeacher: string;
 }
 
-function teacherComment(value: number): string {
+function teacherComment(value: number, hasGrades: boolean): string {
+  if (!hasGrades) return 'Non évalué — aucune note enregistrée pour ce trimestre.';
   if (value >= 16) return 'Excellent trimestre. Félicitations et poursuivez cet effort remarquable.';
   if (value >= 14) return 'Très bon travail d’ensemble. Continuez sur cette dynamique.';
   if (value >= 12) return 'Résultats satisfaisants. Des progrès sont encore possibles.';
@@ -327,6 +330,7 @@ const localAcademicsService = {
       results: computed.subjects,
       average: computed.average,
       totalCoefficients: computed.totalCoefficients,
+      hasGrades: computed.hasGrades,
       rank: rankEntry?.rank ?? 0,
       classSize: classStudents.length,
       attendance: {
@@ -337,7 +341,7 @@ const localAcademicsService = {
         total: records.length,
         rate: attendanceRate(records),
       },
-      teacherComment: teacherComment(computed.average),
+      teacherComment: teacherComment(computed.average, computed.hasGrades),
       mainTeacher: mainTeacher ? `${mainTeacher.firstName} ${mainTeacher.lastName}` : '—',
     });
   },

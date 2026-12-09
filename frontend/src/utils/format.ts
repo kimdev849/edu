@@ -31,11 +31,41 @@ function toDate(value: string | Date): Date {
   return new Date(value);
 }
 
+export type DateFormatPattern = 'dd/MM/yyyy' | 'MM/dd/yyyy' | 'yyyy-MM-dd';
+
+let datePattern: DateFormatPattern = 'dd/MM/yyyy';
+
+/** Applique le format de date configuré par l'établissement (défaut JJ/MM/AAAA). */
+export function configureDateFormat(pattern?: string | null): void {
+  if (pattern === 'dd/MM/yyyy' || pattern === 'MM/dd/yyyy' || pattern === 'yyyy-MM-dd') {
+    datePattern = pattern;
+  }
+}
+
+/** Formate une date sans passer par la locale du navigateur : aucun décalage de fuseau. */
 export function formatDate(value: string | Date | null | undefined): string {
   if (!value) return '—';
   const d = toDate(value);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
+  if (datePattern === 'MM/dd/yyyy') return `${month}/${day}/${year}`;
+  if (datePattern === 'yyyy-MM-dd') return `${year}-${month}-${day}`;
+  return `${day}/${month}/${year}`;
+}
+
+/** Vérifie qu'une chaîne est une date ISO (AAAA-MM-JJ) réellement valide. */
+export function isIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  return !Number.isNaN(toDate(value).getTime());
+}
+
+/** Vrai si la date ISO est postérieure à aujourd'hui (comparaison en jour local). */
+export function isFutureDate(value: string): boolean {
+  const date = toDate(value);
+  if (Number.isNaN(date.getTime())) return false;
+  return date.getTime() > new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 }
 
 export function formatDateLong(value: string | Date | null | undefined): string {
@@ -49,12 +79,8 @@ export function formatDateTime(value: string | Date | null | undefined): string 
   if (!value) return '—';
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('fr-FR', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return `${formatDate(d)} ${time}`;
 }
 
 export function formatTimeRange(start: string, end: string): string {

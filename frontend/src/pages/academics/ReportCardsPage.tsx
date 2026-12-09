@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ChevronLeft, Printer, Users } from 'lucide-react';
-import type { AcademicYear, SchoolClass, SchoolSettings, Student, Term } from '@/types';
+import type { AcademicYear, SchoolClass, SchoolIdentity, Student, Term } from '@/types';
 import type { ReportCardData } from '@/services/academics.service';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody } from '@/components/ui/Card';
@@ -18,7 +18,7 @@ import { cn, formatDate, mention, mentionClass } from '@/utils/format';
 export function ReportCardsPage() {
   const [searchParams] = useSearchParams();
   const version = useDataVersion();
-  const [settings, setSettings] = useState<SchoolSettings | null>(null);
+  const [settings, setSettings] = useState<SchoolIdentity | null>(null);
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [terms, setTerms] = useState<Term[]>([]);
@@ -37,7 +37,7 @@ export function ReportCardsPage() {
       const yearTerms = await academicsService.listTerms(activeYear?.id);
       if (!active) return;
       settingsService
-        .getPublic()
+        .getIdentity()
         .then((value) => {
           if (active) setSettings(value);
         })
@@ -100,11 +100,15 @@ export function ReportCardsPage() {
   const selectedYear = years.find((year) => year.id === selectedTerm?.academicYearId);
   const selectedStudent = students.find((student) => student.id === studentId);
   const averageOfClass = useMemo(() => {
-    const values = reports.map((report) => report.average).filter((value) => value > 0);
-    return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+    const values = reports.filter((report) => report.hasGrades).map((report) => report.average);
+    return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
   }, [reports]);
 
   const handlePrint = () => window.print();
+
+  // Une information non renseignée n'est jamais remplacée par le nom du logiciel.
+  const headerName = settings?.name?.trim() ?? '';
+  const logoText = settings?.shortName?.trim().slice(0, 2).toUpperCase() || headerName.slice(0, 2).toUpperCase();
 
   return (
     <>
@@ -168,7 +172,7 @@ export function ReportCardsPage() {
             <Badge tone="royal">Année scolaire {selectedYear?.name ?? '—'}</Badge>
             <Badge tone="neutral">{selectedClass?.name ?? '—'}</Badge>
             <Badge tone="neutral">{selectedTerm?.name ?? '—'}</Badge>
-            <span>Moyenne de la sélection : <strong className="text-slate-600">{averageOfClass > 0 ? averageOfClass.toFixed(2) : '—'} / 20</strong></span>
+            <span>Moyenne de la sélection : <strong className="text-slate-600">{averageOfClass === null ? 'Non évaluée' : `${averageOfClass.toFixed(2)} / 20`}</strong></span>
             {selectedStudent ? <span>· {selectedStudent.matricule}</span> : null}
           </div>
         </CardBody>
@@ -193,16 +197,22 @@ export function ReportCardsPage() {
             >
               <div className="flex items-start justify-between border-b-2 border-navy-900 pb-4">
                 <div className="flex items-start gap-3">
-                  {settings?.showLogoOnDocuments !== false ? (
+                  {settings?.showLogoOnDocuments !== false && logoText ? (
                     <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-navy-900 text-lg font-bold text-white">
-                      {settings?.shortName?.slice(0, 2).toUpperCase() ?? 'EF'}
+                      {logoText}
                     </div>
                   ) : null}
                   <div>
-                    <h2 className="text-base font-bold uppercase tracking-wide text-navy-900">{settings?.name ?? 'EDUFLOW'}</h2>
-                    <p className="text-[11px] text-slate-500">{settings?.address} · {settings?.city}</p>
-                    <p className="text-[11px] text-slate-500">{settings?.phone} · {settings?.email}</p>
-                    <p className="text-[11px] italic text-slate-400">{settings?.motto}</p>
+                    {headerName ? (
+                      <h2 className="text-base font-bold uppercase tracking-wide text-navy-900">{headerName}</h2>
+                    ) : null}
+                    {[settings?.address, settings?.city].filter(Boolean).length > 0 ? (
+                      <p className="text-[11px] text-slate-500">{[settings?.address, settings?.city].filter(Boolean).join(' · ')}</p>
+                    ) : null}
+                    {[settings?.phone, settings?.email].filter(Boolean).length > 0 ? (
+                      <p className="text-[11px] text-slate-500">{[settings?.phone, settings?.email].filter(Boolean).join(' · ')}</p>
+                    ) : null}
+                    {settings?.motto ? <p className="text-[11px] italic text-slate-400">{settings.motto}</p> : null}
                   </div>
                 </div>
                 <div className="text-right">
@@ -261,9 +271,9 @@ export function ReportCardsPage() {
                   <tr className="border-t-2 border-slate-300 bg-slate-50 font-semibold text-slate-800">
                     <td className="px-2 py-2">Total</td>
                     <td className="px-2 py-2 text-center">{report.totalCoefficients}</td>
-                    <td className="px-2 py-2 text-center">{report.average > 0 ? report.average.toFixed(2) : '—'}</td>
-                    <td className="px-2 py-2 text-center">{report.results.reduce((sum, result) => sum + result.average * result.coefficient, 0).toFixed(2)}</td>
-                    <td className="px-2 py-2 text-center">{report.average > 0 ? mention(report.average) : '—'}</td>
+                    <td className="px-2 py-2 text-center">{report.hasGrades ? report.average.toFixed(2) : '—'}</td>
+                    <td className="px-2 py-2 text-center">{report.hasGrades ? report.results.reduce((sum, result) => sum + result.average * result.coefficient, 0).toFixed(2) : '—'}</td>
+                    <td className="px-2 py-2 text-center">{report.hasGrades ? mention(report.average) : 'Non évalué'}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -290,8 +300,8 @@ export function ReportCardsPage() {
                 )}
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-3 py-2 text-[11px]">
                   <span className="font-semibold text-slate-700">Total coefficients : {report.totalCoefficients}</span>
-                  <span className={cn('font-semibold', mentionClass(report.average))}>
-                    {report.average > 0 ? `${report.average.toFixed(2)} /20` : '—'}
+                  <span className={cn('font-semibold', report.hasGrades ? mentionClass(report.average) : 'text-slate-400')}>
+                    {report.hasGrades ? `${report.average.toFixed(2)} /20` : 'Non évalué'}
                   </span>
                 </div>
               </div>
@@ -299,7 +309,7 @@ export function ReportCardsPage() {
               <div className="mt-4 grid gap-3 sm:grid-cols-4">
                 <div className="rounded-lg border border-slate-200 p-2.5 text-center">
                   <p className="text-[10px] uppercase tracking-wide text-slate-400">Moyenne générale</p>
-                  <p className={cn('mt-0.5 text-lg font-bold', mentionClass(report.average))}>{report.average > 0 ? report.average.toFixed(2) : '—'} /20</p>
+                  <p className={cn('mt-0.5 text-lg font-bold', report.hasGrades ? mentionClass(report.average) : 'text-slate-400')}>{report.hasGrades ? `${report.average.toFixed(2)} /20` : '—'}</p>
                 </div>
                 <div className="rounded-lg border border-slate-200 p-2.5 text-center">
                   <p className="text-[10px] uppercase tracking-wide text-slate-400">Rang</p>
@@ -307,12 +317,14 @@ export function ReportCardsPage() {
                 </div>
                 <div className="rounded-lg border border-slate-200 p-2.5 text-center">
                   <p className="text-[10px] uppercase tracking-wide text-slate-400">Assiduité</p>
-                  <p className="mt-0.5 text-lg font-bold text-navy-900">{report.attendance.rate} %</p>
-                  <p className="text-[10px] text-slate-400">{report.attendance.absent} absence(s)</p>
+                  <p className="mt-0.5 text-lg font-bold text-navy-900">{report.attendance.total > 0 ? `${report.attendance.rate} %` : '—'}</p>
+                  <p className="text-[10px] text-slate-400">
+                    {report.attendance.total > 0 ? `${report.attendance.absent} absence(s)` : 'Aucun appel enregistré'}
+                  </p>
                 </div>
                 <div className="rounded-lg border border-slate-200 p-2.5 text-center">
                   <p className="text-[10px] uppercase tracking-wide text-slate-400">Mention</p>
-                  <p className="mt-0.5 text-sm font-bold text-navy-900">{report.average > 0 ? mention(report.average) : '—'}</p>
+                  <p className="mt-0.5 text-sm font-bold text-navy-900">{report.hasGrades ? mention(report.average) : 'Non évalué'}</p>
                 </div>
               </div>
 
@@ -323,7 +335,7 @@ export function ReportCardsPage() {
 
               <div className="mt-6 flex items-end justify-between text-[11px] text-slate-500">
                 <div>
-                  <p className="italic">{settings?.printFooter || 'Document généré par EDUFLOW'}</p>
+                  {settings?.printFooter ? <p className="italic">{settings.printFooter}</p> : null}
                   <p className="mt-1 text-[10px] text-slate-400">Édité le {formatDate(new Date())}</p>
                 </div>
                 <div className="flex gap-10 text-center">
@@ -333,7 +345,7 @@ export function ReportCardsPage() {
                   </div>
                   <div>
                     <p className="font-medium text-slate-600">La direction</p>
-                    <p className="mt-6 border-t border-dashed border-slate-300 pt-1 text-[10px] text-slate-400">{settings?.director}</p>
+                    <p className="mt-6 border-t border-dashed border-slate-300 pt-1 text-[10px] text-slate-400">{settings?.director || ''}</p>
                   </div>
                 </div>
               </div>

@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
-import type { SchoolSettings } from '@/types';
+import type { SchoolIdentity } from '@/types';
 import { settingsService } from '@/services/settings.service';
 
-/** Charge les paramètres de l'établissement nécessaires aux documents imprimés. */
-export function useSchoolSettings(): SchoolSettings | null {
-  const [settings, setSettings] = useState<SchoolSettings | null>(null);
+/** Charge l'identité de l'établissement nécessaire aux documents imprimés. */
+export function useSchoolSettings(): SchoolIdentity | null {
+  const [settings, setSettings] = useState<SchoolIdentity | null>(null);
   useEffect(() => {
     let active = true;
     settingsService
-      .getPublic()
+      .getIdentity()
       .then((value) => {
         if (active) setSettings(value);
       })

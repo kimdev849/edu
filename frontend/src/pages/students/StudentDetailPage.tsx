@@ -203,10 +203,14 @@ export function StudentDetailPage() {
     late: attendance.filter((record) => record.status === 'retard').length,
     justified: attendance.filter((record) => record.status === 'justifie').length,
   };
-  const presenceRate = percent(
-    attendance.filter((record) => record.status === 'present' || record.status === 'justifie').length,
-    attendance.length,
-  );
+  // Aucun appel enregistré : le taux est inconnu, pas nul.
+  const presenceRate =
+    attendance.length > 0
+      ? percent(
+          attendance.filter((record) => record.status === 'present' || record.status === 'justifie').length,
+          attendance.length,
+        )
+      : null;
 
   const invoiceColumns: Array<Column<InvoiceRowModel>> = [
     {
@@ -366,14 +370,14 @@ export function StudentDetailPage() {
             <div className="rounded-lg bg-slate-50 p-3">
               <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Moyenne générale</p>
               <p className="mt-1 text-lg font-semibold text-navy-900">
-                {reports.length > 0 && reports[reports.length - 1].average > 0
+                {reports.length > 0 && reports[reports.length - 1].hasGrades
                   ? `${reports[reports.length - 1].average.toFixed(2)} / 20`
-                  : '—'}
+                  : 'Non évalué'}
               </p>
             </div>
             <div className="rounded-lg bg-slate-50 p-3">
               <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Taux de présence</p>
-              <p className="mt-1 text-lg font-semibold text-navy-900">{presenceRate} %</p>
+              <p className="mt-1 text-lg font-semibold text-navy-900">{presenceRate === null ? '—' : `${presenceRate} %`}</p>
             </div>
             <div className="rounded-lg bg-slate-50 p-3">
               <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Solde financier</p>
@@ -460,14 +464,18 @@ export function StudentDetailPage() {
                       <CardHeader
                         title={report.term.name}
                         subtitle={report.year?.name}
-                        action={<Badge tone={report.average >= 10 ? 'success' : 'danger'}>{mention(report.average)}</Badge>}
+                        action={
+                          <Badge tone={!report.hasGrades ? 'neutral' : report.average >= 10 ? 'success' : 'danger'}>
+                            {report.hasGrades ? mention(report.average) : 'Non évalué'}
+                          </Badge>
+                        }
                       />
                       <CardBody>
                         <div className="flex items-end justify-between">
                           <div>
                             <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Moyenne</p>
-                            <p className={cn('text-2xl font-semibold', mentionClass(report.average))}>
-                              {report.average > 0 ? report.average.toFixed(2) : '—'}
+                            <p className={cn('text-2xl font-semibold', report.hasGrades ? mentionClass(report.average) : 'text-slate-400')}>
+                              {report.hasGrades ? report.average.toFixed(2) : '—'}
                               <span className="text-sm font-normal text-slate-400"> / 20</span>
                             </p>
                           </div>
@@ -480,7 +488,9 @@ export function StudentDetailPage() {
                           </div>
                         </div>
                         <div className="mt-4 flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-                          <span>{report.attendance.rate} % de présence</span>
+                          <span>
+                            {report.attendance.total > 0 ? `${report.attendance.rate} % de présence` : 'Présence non renseignée'}
+                          </span>
                           <span>{report.totalCoefficients} coefficients</span>
                         </div>
                         <Button
@@ -642,13 +652,18 @@ export function StudentDetailPage() {
 
           {tab === 'attendance' ? (
             <div className="space-y-5">
+              {attendance.length === 0 ? (
+                <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                  Aucun appel n’a encore été enregistré pour cet élève : les indicateurs ci-dessous sont vides, pas nuls.
+                </p>
+              ) : null}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 {[
-                  { label: 'Présences', value: attendanceSummary.present, tone: 'text-emerald-600' },
-                  { label: 'Absences', value: attendanceSummary.absent, tone: 'text-rose-600' },
-                  { label: 'Retards', value: attendanceSummary.late, tone: 'text-amber-600' },
-                  { label: 'Justifiées', value: attendanceSummary.justified, tone: 'text-royal-600' },
-                  { label: 'Taux', value: `${presenceRate} %`, tone: 'text-navy-900' },
+                  { label: 'Présences', value: attendance.length > 0 ? attendanceSummary.present : '—', tone: 'text-emerald-600' },
+                  { label: 'Absences', value: attendance.length > 0 ? attendanceSummary.absent : '—', tone: 'text-rose-600' },
+                  { label: 'Retards', value: attendance.length > 0 ? attendanceSummary.late : '—', tone: 'text-amber-600' },
+                  { label: 'Justifiées', value: attendance.length > 0 ? attendanceSummary.justified : '—', tone: 'text-royal-600' },
+                  { label: 'Taux', value: presenceRate === null ? '—' : `${presenceRate} %`, tone: 'text-navy-900' },
                 ].map((item) => (
                   <div key={item.label} className="rounded-lg border border-slate-100 p-3">
                     <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">{item.label}</p>

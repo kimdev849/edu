@@ -21,6 +21,8 @@ export interface StudentAverageResult {
   average: number;
   subjects: SubjectResult[];
   totalCoefficients: number;
+  /** Faux si aucune note n'a été saisie : une moyenne à 0 n'est alors pas une note réelle. */
+  hasGrades: boolean;
 }
 
 export function subjectAverage(grades: Grade[]): number {
@@ -51,11 +53,13 @@ export function computeStudentAverage(
   const overall = weightedAverage(
     results.map((item) => ({ score: item.average, coefficient: item.coefficient })),
   );
+  const hasGrades = results.length > 0;
   return {
     studentId,
-    average: results.length > 0 ? overall : 0,
+    average: hasGrades ? overall : 0,
     subjects: results,
     totalCoefficients: results.reduce((sum, item) => sum + item.coefficient, 0),
+    hasGrades,
   };
 }
 
@@ -63,6 +67,8 @@ export interface RankedStudent {
   student: Student;
   average: number;
   rank: number;
+  /** Faux si l'élève n'a aucune note : il n'est pas classé et sa moyenne n'est pas un 0/20. */
+  hasGrades: boolean;
 }
 
 export function computeClassRanking(
@@ -72,11 +78,12 @@ export function computeClassRanking(
   termId: string,
 ): RankedStudent[] {
   const withAverages = students
-    .map((student) => ({
-      student,
-      average: computeStudentAverage(student.id, termId, grades, subjects).average,
-    }))
-    .filter((entry) => entry.average > 0)
+    .map((student) => {
+      const result = computeStudentAverage(student.id, termId, grades, subjects);
+      return { student, average: result.average, hasGrades: result.hasGrades };
+    })
+    // Un élève noté 0/20 doit rester classé : seul l'absence totale de notes l'exclut.
+    .filter((entry) => entry.hasGrades)
     .sort((a, b) => b.average - a.average);
 
   let lastAverage = Number.NaN;
@@ -129,6 +136,7 @@ export function classFilledRate(classItem: SchoolClass, students: Student[]): nu
 }
 
 export function attendanceRate(records: AttendanceRecord[]): number {
+  // Aucun appel enregistré : le taux n'est pas nul, il est inconnu (affiché « — »).
   if (records.length === 0) return 0;
   const present = records.filter((record) => record.status === 'present' || record.status === 'justifie').length;
   return percent(present, records.length);

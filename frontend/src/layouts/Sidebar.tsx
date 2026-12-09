@@ -103,10 +103,12 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
       <div className="mx-3 mb-3 rounded-xl border border-white/10 bg-white/[0.045] px-3 py-2.5">
         <p className="truncate text-xs font-semibold text-white">
-          {user?.role === 'superadmin' ? 'Plateforme EDUFLOW' : user?.establishmentName ?? settings.name}
+          {user?.role === 'superadmin'
+            ? 'Plateforme EDUFLOW'
+            : user?.establishmentName || settings.name || 'Établissement'}
         </p>
         <p className="mt-0.5 truncate text-[11px] text-navy-200">
-          {user?.role === 'superadmin' ? 'Super-administrateur' : settings.city}
+          {user?.role === 'superadmin' ? 'Super-administrateur' : settings.city || ''}
         </p>
       </div>
 

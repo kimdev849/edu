@@ -1,4 +1,11 @@
-import { forwardRef, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import {
+  forwardRef,
+  useId,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+} from 'react';
 import { cn } from '@/utils/format';
 
 const baseField =
@@ -51,7 +58,9 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   { label, error, hint, leftIcon, className, fieldClassName, id, required, ...props },
   ref,
 ) {
-  const inputId = id ?? props.name;
+  const generatedId = useId();
+  // Sans identifiant, le label ne serait rattaché à aucun champ (lecteurs d’écran).
+  const inputId = id ?? props.name ?? generatedId;
   return (
     <Field label={label} htmlFor={inputId} required={required} error={error} hint={hint} className={fieldClassName}>
       <div className="relative">
@@ -82,7 +91,8 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
   { label, error, hint, className, fieldClassName, id, required, children, ...props },
   ref,
 ) {
-  const selectId = id ?? props.name;
+  const generatedId = useId();
+  const selectId = id ?? props.name ?? generatedId;
   return (
     <Field label={label} htmlFor={selectId} required={required} error={error} hint={hint} className={fieldClassName}>
       <select
@@ -110,7 +120,8 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
   { label, error, hint, className, fieldClassName, id, required, ...props },
   ref,
 ) {
-  const textareaId = id ?? props.name;
+  const generatedId = useId();
+  const textareaId = id ?? props.name ?? generatedId;
   return (
     <Field label={label} htmlFor={textareaId} required={required} error={error} hint={hint} className={fieldClassName}>
       <textarea

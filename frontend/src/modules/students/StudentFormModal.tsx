@@ -7,7 +7,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { useToast } from '@/hooks/useToast';
 import { studentsService } from '@/services/students.service';
-import { cn, todayIso } from '@/utils/format';
+import { cn, isFutureDate, isIsoDate, todayIso } from '@/utils/format';
 
 interface StudentFormModalProps {
   open: boolean;
@@ -127,6 +127,8 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
       if (!form.firstName.trim()) next.firstName = 'Le prénom est obligatoire.';
       if (!form.lastName.trim()) next.lastName = 'Le nom est obligatoire.';
       if (!form.birthDate) next.birthDate = 'La date de naissance est obligatoire.';
+      else if (!isIsoDate(form.birthDate)) next.birthDate = 'Date de naissance invalide.';
+      else if (isFutureDate(form.birthDate)) next.birthDate = 'La date de naissance ne peut pas être dans le futur.';
     }
     if (target === 2) {
       if (!form.parentName.trim()) next.parentName = 'Le nom du parent ou tuteur est obligatoire.';
@@ -312,6 +314,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
                 label="Date de naissance"
                 type="date"
                 required
+                max={todayIso()}
                 value={form.birthDate}
                 onChange={(event) => set('birthDate', event.target.value)}
                 error={errors.birthDate}

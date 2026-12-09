@@ -17,6 +17,9 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
+import { CityInput } from '@/components/forms/CityInput';
+import { CountrySelect } from '@/components/forms/CountrySelect';
+import { PhoneInput, isValidPhone } from '@/components/forms/PhoneInput';
 import { useAuth } from '@/hooks/useAuth';
 import { useConfirm } from '@/hooks/useConfirm';
 import { useDataVersion } from '@/hooks/useDataVersion';
@@ -125,6 +128,10 @@ export function EstablishmentsPage() {
     setError('');
     if (!form.name.trim() || !form.code.trim()) {
       setError('Le nom et le code de l’établissement sont obligatoires.');
+      return;
+    }
+    if (form.phone.trim() && !isValidPhone(form.phone)) {
+      setError('Le numéro de téléphone doit contenir entre 6 et 15 chiffres.');
       return;
     }
     const adminError = validateAdmin(form.admin);
@@ -413,15 +420,16 @@ export function EstablishmentsPage() {
                 onChange={(event) => setField('type', event.target.value)}
                 placeholder="Primaire, secondaire…"
               />
-              <Input
+              <CityInput
                 label="Ville"
+                country={form.country}
                 value={form.city}
-                onChange={(event) => setField('city', event.target.value)}
+                onChange={(value) => setField('city', value)}
               />
-              <Input
+              <CountrySelect
                 label="Pays"
                 value={form.country}
-                onChange={(event) => setField('country', event.target.value)}
+                onChange={(value) => setField('country', value)}
               />
               <Input
                 label="Adresse"
@@ -429,11 +437,11 @@ export function EstablishmentsPage() {
                 value={form.address}
                 onChange={(event) => setField('address', event.target.value)}
               />
-              <Input
+              <PhoneInput
                 label="Téléphone"
-                type="tel"
+                country={form.country}
                 value={form.phone}
-                onChange={(event) => setField('phone', event.target.value)}
+                onChange={(value) => setField('phone', value)}
               />
               <Input
                 label="E-mail"

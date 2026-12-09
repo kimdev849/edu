@@ -5,8 +5,9 @@ import { currentSchoolYearRange } from '@/utils/academic';
 
 function defaultSettings(): SchoolSettings {
   return {
-    name: 'EDUFLOW',
-    shortName: 'EDUFLOW',
+    // La raison sociale appartient à l'établissement : EDUFLOW est le logiciel.
+    name: '',
+    shortName: '',
     type: '',
     address: '',
     city: '',

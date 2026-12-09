@@ -255,7 +255,7 @@ export function StaffPage() {
       <div className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Effectif total" value={formatNumber(members.length)} hint="Membres enregistrés" icon={<UserCog size={18} />} tone="royal" />
         <StatCard label="Enseignants actifs" value={formatNumber(teachers)} hint="Toutes matières confondues" icon={<Users size={18} />} tone="emerald" />
-        <StatCard label="Classes couvertes" value={formatNumber(classes.length)} hint="Année en cours" icon={<Users size={18} />} tone="violet" />
+        <StatCard label="Classes créées" value={formatNumber(classes.length)} hint="Toutes classes confondues" icon={<Users size={18} />} tone="violet" />
         <StatCard label="Masse salariale" value={formatCurrency(payroll)} hint="Mensuelle, personnel actif" icon={<UserCog size={18} />} tone="amber" />
       </div>
 

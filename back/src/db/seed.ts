@@ -7,8 +7,9 @@ export const SUPERADMIN_PASSWORD = 'admin123';
 
 export function createDefaultSettings(): SchoolSettings {
   return {
-    name: 'EDUFLOW',
-    shortName: 'EDUFLOW',
+    // La raison sociale appartient à l'établissement : EDUFLOW est le logiciel.
+    name: '',
+    shortName: '',
     type: '',
     address: '',
     city: '',

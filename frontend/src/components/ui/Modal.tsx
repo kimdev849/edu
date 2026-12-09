@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useId, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { cn } from '@/utils/format';
@@ -23,6 +23,9 @@ const sizes = {
 };
 
 export function Modal({ open, onClose, title, description, children, footer, size = 'md', className }: ModalProps) {
+  const titleId = useId();
+  const descriptionId = useId();
+
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -44,6 +47,8 @@ export function Modal({ open, onClose, title, description, children, footer, siz
       className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-navy-950/55 p-3 backdrop-blur-[2px] sm:items-center sm:p-6"
       role="dialog"
       aria-modal="true"
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -57,8 +62,10 @@ export function Modal({ open, onClose, title, description, children, footer, siz
       >
         <div className="flex items-start justify-between gap-4 border-b border-line/80 px-5 py-4">
           <div className="min-w-0">
-            <h2 className="text-base font-semibold text-navy-900">{title}</h2>
-            {description ? <p className="mt-1 text-xs leading-relaxed text-muted">{description}</p> : null}
+            <h2 id={titleId} className="text-base font-semibold text-navy-900">{title}</h2>
+            {description ? (
+              <p id={descriptionId} className="mt-1 text-xs leading-relaxed text-muted">{description}</p>
+            ) : null}
           </div>
           <button
             type="button"

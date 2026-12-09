@@ -56,6 +56,8 @@ export function AttendancePage() {
   const [classId, setClassId] = useState('');
   const [date, setDate] = useState(todayIso());
   const [session, setSession] = useState<AttendanceSessionEntry[]>([]);
+  const [savedStatuses, setSavedStatuses] = useState<Record<string, AttendanceStatus | null>>({});
+  const [refreshKey, setRefreshKey] = useState(0);
   const [loadingSession, setLoadingSession] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -97,7 +99,12 @@ export function AttendancePage() {
     attendanceService
       .session(classId, date)
       .then((entries) => {
-        if (active) setSession(entries);
+        if (!active) return;
+        setSession(entries);
+        // Référence du dernier appel enregistré : sert à distinguer un brouillon.
+        setSavedStatuses(
+          Object.fromEntries(entries.map((entry) => [entry.student.id, entry.status])),
+        );
       })
       .finally(() => {
         if (active) setLoadingSession(false);
@@ -105,7 +112,7 @@ export function AttendancePage() {
     return () => {
       active = false;
     };
-  }, [classId, date, version]);
+  }, [classId, date, version, refreshKey]);
 
   useEffect(() => {
     if (tab !== 'historique') return;
@@ -124,15 +131,23 @@ export function AttendancePage() {
     };
   }, [tab, historyClass, historyStatus, from, to, search, version]);
 
+  // Les compteurs ne comptent que les statuts réellement enregistrés : un
+  // brouillon en cours de saisie ne doit pas ressembler à un appel officiel.
   const counts = useMemo(() => {
     const initial: Record<AttendanceStatus, number> = { present: 0, absent: 0, retard: 0, justifie: 0 };
     session.forEach((entry) => {
-      initial[entry.status] += 1;
+      if (entry.recordId && entry.status) initial[entry.status] += 1;
     });
     return initial;
   }, [session]);
 
-  const attendancePercent = percent(counts.present + counts.justifie, session.length);
+  const recordedCount = session.filter((entry) => entry.recordId).length;
+  const unmarkedCount = session.filter((entry) => !entry.status).length;
+  const isDirty = session.some(
+    (entry) => (savedStatuses[entry.student.id] ?? null) !== entry.status,
+  );
+  const attendancePercent =
+    recordedCount > 0 ? percent(counts.present + counts.justifie, recordedCount) : null;
 
   const updateEntry = (studentId: string, patch: Partial<AttendanceSessionEntry>) => {
     setSession((current) =>
@@ -145,6 +160,12 @@ export function AttendancePage() {
       toast.error('Aucun élève actif dans cette classe.');
       return;
     }
+    if (unmarkedCount > 0) {
+      toast.error(
+        `Indiquez le statut de ${unmarkedCount} élève(s) encore non renseigné(s) avant d’enregistrer l’appel.`,
+      );
+      return;
+    }
     setSaving(true);
     try {
       await attendanceService.saveSession(
@@ -152,12 +173,13 @@ export function AttendancePage() {
         date,
         session.map((entry) => ({
           studentId: entry.student.id,
-          status: entry.status,
+          status: entry.status as AttendanceStatus,
           minutesLate: entry.minutesLate,
           justification: entry.justification,
         })),
         actor,
       );
+      setRefreshKey((current) => current + 1);
       toast.success(`Appel du ${formatDate(date)} enregistré pour ${session.length} élève(s).`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Enregistrement impossible.');
@@ -345,12 +367,24 @@ export function AttendancePage() {
               <div className="flex items-end">
                 <div className="w-full rounded-xl border border-line bg-slate-50/80 px-3.5 py-2.5">
                   <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">3. Taux de présence</p>
-                  <p className="text-xl font-semibold text-navy-900">{attendancePercent} %</p>
+                  <p className="text-xl font-semibold text-navy-900">
+                    {attendancePercent === null ? '—' : `${attendancePercent} %`}
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    {recordedCount > 0
+                      ? `${recordedCount} élève(s) enregistré(s)`
+                      : 'Aucun appel enregistré'}
+                  </p>
                 </div>
               </div>
             </CardBody>
           </Card>
 
+          <p className="text-xs text-slate-500">
+            {recordedCount > 0
+              ? `Statistiques de l’appel enregistré pour le ${formatDate(date)} (${recordedCount} élève(s)).`
+              : `Aucun appel n’est encore enregistré pour le ${formatDate(date)} : les compteurs ci-dessous restent à zéro tant que l’appel n’est pas validé.`}
+          </p>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label="Présents" value={String(counts.present)} icon={<UserCheck size={18} />} tone="emerald" />
             <StatCard label="Absents" value={String(counts.absent)} icon={<XCircle size={18} />} tone="rose" />
@@ -365,6 +399,11 @@ export function AttendancePage() {
               action={<Badge tone="neutral">{session.length} élève(s)</Badge>}
             />
             <CardBody>
+              {isDirty && recordedCount > 0 ? (
+                <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
+                  Modifications non enregistrées : les statistiques affichées correspondent au dernier appel validé.
+                </p>
+              ) : null}
               {loadingSession ? (
                 <div className="space-y-2">
                   {Array.from({ length: 6 }).map((_, index) => (
@@ -396,6 +435,8 @@ export function AttendancePage() {
                               key={status}
                               type="button"
                               disabled={!canManage}
+                              aria-pressed={active}
+                              aria-label={`Marquer ${entry.student.firstName} ${entry.student.lastName} comme ${ATTENDANCE_LABELS[status]}`}
                               onClick={() =>
                                 updateEntry(entry.student.id, {
                                   status,
@@ -413,6 +454,9 @@ export function AttendancePage() {
                           );
                         })}
                       </div>
+                      {!entry.status ? (
+                        <Badge tone="neutral">Non renseigné</Badge>
+                      ) : null}
                       {entry.status === 'retard' ? (
                         <input
                           type="number"

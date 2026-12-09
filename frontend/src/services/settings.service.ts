@@ -1,4 +1,4 @@
-import type { PermissionKey, Role, SchoolSettings, UserAccount } from '@/types';
+import type { PermissionKey, Role, SchoolIdentity, SchoolSettings, UserAccount } from '@/types';
 import { apiMutate, apiRequest, clone, delay, logActivity, remoteFirst } from '@/services/api';
 import { getDb, saveDb } from '@/services/db';
 import { todayIso, uid } from '@/utils/format';
@@ -15,6 +15,13 @@ const localSettingsService = {
   async getPublic(): Promise<SchoolSettings> {
     await delay(40);
     return clone(getDb().settings);
+  },
+
+  async getIdentity(): Promise<SchoolIdentity> {
+    await delay(40);
+    const { rolePermissions: _rolePermissions, ...identity } = getDb().settings;
+    void _rolePermissions;
+    return clone(identity);
   },
 
   async update(input: Partial<SchoolSettings>): Promise<SchoolSettings> {
@@ -89,6 +96,8 @@ const remoteSettingsService: typeof localSettingsService = {
   get: () => apiRequest<SchoolSettings>('/settings'),
 
   getPublic: () => apiRequest<SchoolSettings>('/settings/public'),
+
+  getIdentity: () => apiRequest<SchoolIdentity>('/settings/identity'),
 
   update: (input) =>
     apiMutate<SchoolSettings>('/settings', { method: 'PUT', body: JSON.stringify(input) }),
