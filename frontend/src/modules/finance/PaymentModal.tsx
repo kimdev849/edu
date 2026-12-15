@@ -8,7 +8,12 @@ import { Badge } from '@/components/ui/Badge';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { useToast } from '@/hooks/useToast';
 import { studentsService } from '@/services/students.service';
-import { invoicesService, paymentsService, type InvoiceRowModel } from '@/services/finance.service';
+import {
+  invoicesService,
+  paymentsService,
+  type InvoiceRowModel,
+  type PaymentImpact,
+} from '@/services/finance.service';
 import { PAYMENT_METHOD_LABELS } from '@/config/labels';
 import { formatCurrency, formatDate, normalize, todayIso } from '@/utils/format';
 
@@ -31,7 +36,10 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
   const [methodLabel, setMethodLabel] = useState('');
   const [date, setDate] = useState(todayIso());
   const [note, setNote] = useState('');
+  const [payerName, setPayerName] = useState('');
+  const [transactionRef, setTransactionRef] = useState('');
   const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<{ amount: number; impact?: PaymentImpact } | null>(null);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
 
   useEffect(() => {
@@ -49,6 +57,9 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
     setMethodLabel('');
     setDate(todayIso());
     setNote('');
+    setPayerName('');
+    setTransactionRef('');
+    setResult(null);
     return () => {
       active = false;
     };
@@ -148,18 +159,24 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
     }
     setSaving(true);
     try {
-      await paymentsService.record({
+      const response = await paymentsService.record({
         studentId: selectedStudent,
         amount: total,
         method,
         methodLabel: method === 'autre' ? methodLabel.trim() : undefined,
         date,
         note: note.trim(),
+        payerName: payerName.trim() || undefined,
+        transactionRef: transactionRef.trim() || undefined,
         allocations,
       });
       toast.success('Paiement encaissé, reçu numéroté et factures mises à jour.');
-      onSaved();
-      onClose();
+      if (response.impact) {
+        setResult({ amount: total, impact: response.impact });
+      } else {
+        onSaved();
+        onClose();
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Encaissement impossible.');
     } finally {
@@ -167,27 +184,98 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
     }
   };
 
+  const closeResult = () => {
+    setResult(null);
+    onSaved();
+    onClose();
+  };
+
   return (
     <Modal
       open={open}
-      onClose={onClose}
-      title="Encaisser un paiement"
-      description="Un reçu unique est généré ; le règlement peut couvrir plusieurs factures."
+      onClose={result ? closeResult : onClose}
+      title={result ? 'Paiement enregistré' : 'Encaisser un paiement'}
+      description={
+        result
+          ? 'Situation financière actualisée après encaissement.'
+          : 'Un reçu unique est généré ; le règlement peut couvrir plusieurs factures.'
+      }
       size="lg"
       footer={
-        <>
-          <div className="mr-auto text-xs text-slate-500">
-            Total à encaisser : <span className="font-semibold text-navy-900">{formatCurrency(total)}</span>
-          </div>
-          <Button variant="ghost" onClick={onClose}>
-            Annuler
-          </Button>
-          <Button icon={<Wallet size={15} />} loading={saving} onClick={() => void handleSubmit()}>
-            Encaisser
-          </Button>
-        </>
+        result ? (
+          <Button onClick={closeResult}>Terminer</Button>
+        ) : (
+          <>
+            <div className="mr-auto text-xs text-slate-500">
+              Total à encaisser : <span className="font-semibold text-navy-900">{formatCurrency(total)}</span>
+            </div>
+            <Button variant="ghost" onClick={onClose}>
+              Annuler
+            </Button>
+            <Button icon={<Wallet size={15} />} loading={saving} onClick={() => void handleSubmit()}>
+              Encaisser
+            </Button>
+          </>
+        )
       }
     >
+      {result ? (
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-slate-100 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Montant reçu</p>
+              <p className="mt-1 text-lg font-semibold text-navy-900">{formatCurrency(result.amount)}</p>
+            </div>
+            <div className="rounded-lg border border-slate-100 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Déjà réglé</p>
+              <p className="mt-1 text-lg font-semibold text-emerald-600">
+                {formatCurrency(result.impact?.totalPaid ?? 0)}
+              </p>
+            </div>
+            <div className="rounded-lg border border-slate-100 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Nouveau solde</p>
+              <p className="mt-1 text-lg font-semibold text-rose-600">
+                {formatCurrency(result.impact?.newBalance ?? 0)}
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-emerald-100 bg-emerald-50/50 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
+                Échéances soldées ({result.impact?.settledInstallments.length ?? 0})
+              </p>
+              <ul className="mt-1 space-y-1 text-[11px] text-slate-600">
+                {(result.impact?.settledInstallments ?? []).map((item) => (
+                  <li key={item.id}>{item.label} — {formatCurrency(item.amount)}</li>
+                ))}
+                {(result.impact?.settledInstallments.length ?? 0) === 0 ? <li className="text-slate-400">Aucune</li> : null}
+              </ul>
+            </div>
+            <div className="rounded-lg border border-amber-100 bg-amber-50/50 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-700">
+                Partiellement payées ({result.impact?.partialInstallments.length ?? 0})
+              </p>
+              <ul className="mt-1 space-y-1 text-[11px] text-slate-600">
+                {(result.impact?.partialInstallments ?? []).map((item) => (
+                  <li key={item.id}>{item.label} — reste {formatCurrency(item.balance)}</li>
+                ))}
+                {(result.impact?.partialInstallments.length ?? 0) === 0 ? <li className="text-slate-400">Aucune</li> : null}
+              </ul>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                Échéances restantes ({result.impact?.remainingInstallments.length ?? 0})
+              </p>
+              <ul className="mt-1 space-y-1 text-[11px] text-slate-600">
+                {(result.impact?.remainingInstallments ?? []).map((item) => (
+                  <li key={item.id}>{item.label} — reste {formatCurrency(item.balance)}</li>
+                ))}
+                {(result.impact?.remainingInstallments.length ?? 0) === 0 ? <li className="text-slate-400">Aucune</li> : null}
+              </ul>
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="space-y-4">
         <div className="rounded-xl border border-line bg-slate-50/60 p-3.5">
           <p className="text-xs font-semibold text-slate-700">1. Retrouver l’élève</p>
@@ -313,6 +401,18 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
             value={date}
             onChange={(event) => setDate(event.target.value)}
           />
+          <Input
+            label="Payeur (identité si différente de l’élève)"
+            value={payerName}
+            onChange={(event) => setPayerName(event.target.value)}
+            placeholder="Ex. M. Koffi Adjovi"
+          />
+          <Input
+            label="Référence de transaction"
+            value={transactionRef}
+            onChange={(event) => setTransactionRef(event.target.value)}
+            placeholder="Mobile money, chèque, virement…"
+          />
           <Textarea
             label="Note"
             fieldClassName="sm:col-span-2"
@@ -322,6 +422,7 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
           />
         </div>
       </div>
+      )}
     </Modal>
   );
 }

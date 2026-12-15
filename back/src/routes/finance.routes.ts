@@ -10,6 +10,7 @@ import type {
   Invoice,
   Payment,
   PaymentMethod,
+  PaymentPolicy,
   Reminder,
   StudentFee,
 } from '../types';
@@ -18,6 +19,9 @@ import { currentUser, requireAuth, requirePermission } from '../middleware/auth'
 import { asyncHandler, assert } from '../middleware/http';
 import { logActivity } from '../services/activity';
 import {
+  buildDetailedReport,
+  buildFamilyAccounts,
+  buildInstallmentRows,
   buildInvoiceRows,
   buildPaymentRows,
   buildStudentAccount,
@@ -25,20 +29,31 @@ import {
   cancelInstallmentPlan,
   cancelPayment,
   computedInvoiceStatus,
+  computeEnrollmentPreview,
+  createCustomSchedule,
   createInstallmentPlan,
   debtRows,
+  deferInstallment,
   discountAmountFor,
   enrollStudentFinances,
+  findFamilyAccount,
   generateStudentInvoices,
   installmentCount,
   invoicePaidAmount,
   logFinancialActivity,
   normalizePaymentMethod,
+  normalizePaymentPolicy,
   normalizePeriodicity,
   openInvoicesForStudent,
+  paymentImpact,
   paymentMethodLabel,
+  recordFamilyPayment,
   recordPayment,
   regenerateUnpaidInvoices,
+  resolvePaymentPolicy,
+  reviseInstallmentPlan,
+  runTransaction,
+  studentAccountSummary,
   totalOutstanding,
   type InvoiceFilters,
   type PaymentFilters,
@@ -962,23 +977,34 @@ financeRouter.post(
       note?: string;
       invoiceId?: string;
       allocations?: Array<{ invoiceId: string; amount: number }>;
+      payerName?: string;
+      transactionRef?: string;
+      idempotencyKey?: string;
+      overpaymentReason?: string;
     };
-    const payment = recordPayment(
-      db,
-      {
-        studentId: input.studentId ?? '',
-        amount: Number(input.amount),
-        method: normalizePaymentMethod(input.method),
-        methodLabel: input.methodLabel,
-        date: input.date,
-        note: input.note,
-        invoiceId: input.invoiceId,
-        allocations: input.allocations,
-      },
-      currentUser(res).name,
+    const payment = runTransaction(db, (draft) =>
+      recordPayment(
+        draft,
+        {
+          studentId: input.studentId ?? '',
+          amount: Number(input.amount),
+          method: normalizePaymentMethod(input.method),
+          methodLabel: input.methodLabel,
+          date: input.date,
+          note: input.note,
+          invoiceId: input.invoiceId,
+          allocations: input.allocations,
+          payerName: input.payerName,
+          transactionRef: input.transactionRef,
+          idempotencyKey: input.idempotencyKey,
+          overpaymentReason: input.overpaymentReason,
+        },
+        currentUser(res).name,
+      ),
     );
     await saveDb(db);
-    res.status(201).json(buildPaymentRows(db, {}).find((row) => row.id === payment.id));
+    const row = buildPaymentRows(db, {}).find((item) => item.id === payment.id);
+    res.status(201).json({ ...row, impact: paymentImpact(db, payment.studentId) });
   }),
 );
 
@@ -1022,6 +1048,9 @@ financeRouter.get(
       yearName: year?.name ?? '—',
       school: db.settings,
       allocations: payment.allocationsDetailed,
+      remainingBalance: studentAccountSummary(db, payment.studentId, yearId).balance,
+      cancelled: payment.status === 'annule',
+      cancelReason: payment.cancelReason ?? '',
     });
   }),
 );
@@ -1142,7 +1171,17 @@ financeRouter.get(
         (!status || plan.status === status),
     );
     const planIds = new Set(plans.map((plan) => plan.id));
+    const rows = buildInstallmentRows(db, {
+      academicYearId: yearId,
+      classId: q(req.query.classId),
+      studentId,
+      status: status && status !== 'actif' && status !== 'termine' && status !== 'annule' && status !== 'remplace' ? status : undefined,
+      from: q(req.query.from),
+      to: q(req.query.to),
+      search: q(req.query.search),
+    });
     res.json({
+      rows,
       plans: plans
         .map((plan) => {
           const installments = db.installments.filter((item) => item.planId === plan.id);
@@ -1880,5 +1919,296 @@ expensesRouter.delete(
     db.expenses = db.expenses.filter((expense) => expense.id !== req.params.id);
     await saveDb(db);
     res.status(204).end();
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Politiques de paiement
+// ---------------------------------------------------------------------------
+
+financeRouter.get(
+  '/payment-policies',
+  requirePermission('finance.view'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const yearId = yearParam(req.query.academicYearId);
+    const classId = q(req.query.classId);
+    const levelId = q(req.query.levelId);
+    const resolvedYear = yearId ?? activeYear(db)?.id;
+    res.json({
+      policies: (db.paymentPolicies ?? []).filter((policy) => !yearId || policy.academicYearId === yearId),
+      resolved: resolvedYear
+        ? resolvePaymentPolicy(db, resolvedYear, { classId, levelId })
+        : null,
+    });
+  }),
+);
+
+financeRouter.post(
+  '/payment-policies',
+  requirePermission('finance.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const input = (req.body ?? {}) as Partial<PaymentPolicy>;
+    const existingId = input.id;
+    const policy = runTransaction(db, (draft) => {
+      const existing = existingId ? (draft.paymentPolicies ?? []).find((item) => item.id === existingId) : undefined;
+      const candidate = normalizePaymentPolicy(
+        draft,
+        { ...input, id: existing?.id ?? input.id },
+        currentUser(res).name,
+      );
+      const duplicate = (draft.paymentPolicies ?? []).find(
+        (item) =>
+          item.id !== candidate.id &&
+          item.academicYearId === candidate.academicYearId &&
+          (item.classId ?? null) === (candidate.classId ?? null) &&
+          (item.levelId ?? null) === (candidate.levelId ?? null),
+      );
+      assert(!duplicate, 409, 'Une politique existe déjà pour ce périmètre : modifiez-la plutôt.');
+      draft.paymentPolicies = existing
+        ? (draft.paymentPolicies ?? []).map((item) => (item.id === existing.id ? candidate : item))
+        : [...(draft.paymentPolicies ?? []), candidate];
+      logFinancialActivity(draft, {
+        type: 'tarif',
+        title: existing ? 'Politique de paiement modifiée' : 'Politique de paiement créée',
+        description: `${candidate.minInitialType === 'pourcentage' ? `${candidate.minInitialValue} %` : `${candidate.minInitialValue.toLocaleString('fr-FR')} FCFA`} minimum à l’inscription · ${candidate.defaultInstallments} tranche(s) par défaut (les plans existants restent inchangés)`,
+        amount: candidate.minInitialValue,
+        actor: currentUser(res).name,
+        studentId: null,
+        invoiceId: null,
+        paymentId: null,
+      });
+      return candidate;
+    });
+    await saveDb(db);
+    res.status(existingId ? 200 : 201).json(policy);
+  }),
+);
+
+financeRouter.delete(
+  '/payment-policies/:id',
+  requirePermission('finance.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    assert((db.paymentPolicies ?? []).some((item) => item.id === req.params.id), 404, 'Politique de paiement introuvable.');
+    db.paymentPolicies = (db.paymentPolicies ?? []).filter((item) => item.id !== req.params.id);
+    await saveDb(db);
+    res.status(204).end();
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Inscription : aperçu des frais applicables
+// ---------------------------------------------------------------------------
+
+financeRouter.get(
+  '/enrollment-preview',
+  requirePermission('finance.view'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const classId = q(req.query.classId);
+    assert(classId, 400, 'La classe est obligatoire.');
+    const year = yearOf(db, yearParam(req.query.academicYearId));
+    assert(year, 400, 'L’année scolaire est obligatoire.');
+    res.json(computeEnrollmentPreview(db, classId, year.id, q(req.query.studentId)));
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Échéanciers personnalisés : création, révision, report
+// ---------------------------------------------------------------------------
+
+financeRouter.post(
+  '/students/:studentId/schedule',
+  requirePermission('finance.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const input = (req.body ?? {}) as {
+      academicYearId?: string;
+      label?: string;
+      note?: string;
+      installments?: Array<{ amount?: number; dueDate?: string; label?: string }>;
+    };
+    const year = yearOf(db, input.academicYearId);
+    assert(year, 400, 'L’année scolaire est obligatoire.');
+    const result = runTransaction(db, (draft) => {
+      const plan = createCustomSchedule(
+        draft,
+        {
+          studentId: req.params.studentId,
+          academicYearId: year.id,
+          installments: (input.installments ?? []).map((entry) => ({
+            amount: Number(entry.amount),
+            dueDate: String(entry.dueDate ?? ''),
+            label: entry.label,
+          })),
+          label: input.label,
+          note: input.note,
+        },
+        currentUser(res).name,
+      );
+      return {
+        plan,
+        rows: buildInstallmentRows(draft, { studentId: req.params.studentId, academicYearId: year.id }),
+        impact: paymentImpact(draft, req.params.studentId, year.id),
+      };
+    });
+    await saveDb(db);
+    res.status(201).json(result);
+  }),
+);
+
+financeRouter.put(
+  '/installments/:id/revise',
+  requirePermission('finance.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const input = (req.body ?? {}) as {
+      installments?: Array<{ amount?: number; dueDate?: string; label?: string }>;
+      reason?: string;
+      label?: string;
+      note?: string;
+    };
+    const result = runTransaction(db, (draft) => {
+      const plan = reviseInstallmentPlan(
+        draft,
+        req.params.id,
+        {
+          installments: (input.installments ?? []).map((entry) => ({
+            amount: Number(entry.amount),
+            dueDate: String(entry.dueDate ?? ''),
+            label: entry.label,
+          })),
+          reason: input.reason ?? '',
+          label: input.label,
+          note: input.note,
+        },
+        currentUser(res).name,
+      );
+      return { plan, rows: buildInstallmentRows(draft, { studentId: plan.studentId }) };
+    });
+    await saveDb(db);
+    res.json(result);
+  }),
+);
+
+financeRouter.put(
+  '/installments/:id/defer',
+  requirePermission('finance.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const input = (req.body ?? {}) as { dueDate?: string; reason?: string };
+    const installment = runTransaction(db, (draft) =>
+      deferInstallment(
+        draft,
+        req.params.id,
+        String(input.dueDate ?? ''),
+        String(input.reason ?? ''),
+        currentUser(res).name,
+      ),
+    );
+    await saveDb(db);
+    const row = buildInstallmentRows(db, {}).find((item) => item.id === installment.id) ?? null;
+    res.json(row);
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Compte familial et paiement multi-enfants
+// ---------------------------------------------------------------------------
+
+financeRouter.get(
+  '/families',
+  requirePermission('finance.view'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    res.json(buildFamilyAccounts(db, yearParam(req.query.academicYearId)));
+  }),
+);
+
+financeRouter.get(
+  '/families/account',
+  requirePermission('finance.view'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const family = findFamilyAccount(db, {
+      key: q(req.query.key),
+      studentId: q(req.query.studentId),
+      academicYearId: yearParam(req.query.academicYearId),
+    });
+    assert(family, 404, 'Famille introuvable.');
+    res.json(family);
+  }),
+);
+
+financeRouter.post(
+  '/payments/family',
+  requirePermission('finance.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const input = (req.body ?? {}) as {
+      familyKey?: string;
+      studentIds?: string[];
+      allocations?: Array<{ studentId: string; invoiceId: string; amount: number }>;
+      amount?: number;
+      method?: PaymentMethod;
+      methodLabel?: string;
+      date?: string;
+      note?: string;
+      payerName?: string;
+      transactionRef?: string;
+      idempotencyKey?: string;
+      overpaymentReason?: string;
+    };
+    const result = runTransaction(db, (draft) =>
+      recordFamilyPayment(
+        draft,
+        {
+          familyKey: input.familyKey,
+          studentIds: input.studentIds,
+          allocations: input.allocations,
+          amount: input.amount,
+          method: normalizePaymentMethod(input.method),
+          methodLabel: input.methodLabel,
+          date: input.date,
+          note: input.note,
+          payerName: input.payerName,
+          transactionRef: input.transactionRef,
+          idempotencyKey: input.idempotencyKey,
+          overpaymentReason: input.overpaymentReason,
+        },
+        currentUser(res).name,
+      ),
+    );
+    await saveDb(db);
+    res.status(201).json({
+      ...result,
+      rows: result.payments.map((payment) => buildPaymentRows(db, {}).find((row) => row.id === payment.id)),
+    });
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Rapport financier détaillé
+// ---------------------------------------------------------------------------
+
+financeRouter.get(
+  '/reports/detailed',
+  requirePermission('finance.view'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    res.json(
+      buildDetailedReport(db, {
+        academicYearId: yearParam(req.query.academicYearId),
+        classId: q(req.query.classId),
+        levelId: q(req.query.levelId),
+        categoryId: q(req.query.categoryId),
+        studentId: q(req.query.studentId),
+        status: q(req.query.status),
+        from: q(req.query.from),
+        to: q(req.query.to),
+      }),
+    );
   }),
 );

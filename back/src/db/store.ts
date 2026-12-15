@@ -59,6 +59,8 @@ function emptySchoolData(): SchoolData {
     attendance: [],
     feeCategories: [],
     feeStructures: [],
+    paymentPolicies: [],
+    coefficientHistory: [],
     studentFees: [],
     invoices: [],
     payments: [],
@@ -90,6 +92,8 @@ const SCHOOL_DATA_KEYS: Array<keyof SchoolData> = [
   'attendance',
   'feeCategories',
   'feeStructures',
+  'paymentPolicies',
+  'coefficientHistory',
   'studentFees',
   'invoices',
   'payments',
@@ -140,6 +144,15 @@ function normalizeSchoolData(value: unknown): SchoolData {
   }
   data.gradingSettings = mergeGradingSettings(source.gradingSettings);
   migrateFinanceData(data);
+  // Coefficients historiques : la classe est facultative (rétrocompatibilité).
+  data.subjects = data.subjects.map((subject) => ({
+    ...subject,
+    coefficients: (subject.coefficients ?? []).map((entry) => ({
+      ...entry,
+      classId: entry.classId ?? null,
+      serieId: entry.serieId ?? null,
+    })),
+  }));
   return data;
 }
 

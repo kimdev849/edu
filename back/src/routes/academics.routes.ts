@@ -20,7 +20,7 @@ import { getDb, saveDb } from '../db/store';
 import { currentUser, requireAuth, requirePermission } from '../middleware/auth';
 import { asyncHandler, assert } from '../middleware/http';
 import { logActivity } from '../services/activity';
-import { allEvaluationTypes, buildReportCard, computeClassRankingForTerm, gradingSettingsOf } from '../utils/grading';
+import { allEvaluationTypes, buildReportCard, computeClassRankingForTerm, gradingSettingsOf, resolveSubjectCoefficient } from '../utils/grading';
 import { missingPrimaryMonthlyTerms } from '../db/defaults';
 import { todayIso, uid } from '../utils/format';
 
@@ -101,12 +101,18 @@ function normalizeCoefficients(value: unknown, db: ReturnType<typeof getDb>): Su
     if (serieId) {
       assert(db.series.some((serie) => serie.id === serieId), 400, 'Série de coefficient introuvable.');
     }
+    const classId = entry.classId ?? null;
+    if (classId) {
+      const schoolClass = db.classes.find((item) => item.id === classId);
+      assert(schoolClass, 400, 'Classe de coefficient introuvable.');
+      assert(schoolClass.levelId === entry.levelId, 400, 'Le coefficient de classe doit correspondre au niveau de la classe.');
+    }
     const coefficient = Number(entry.coefficient);
     assert(Number.isFinite(coefficient) && coefficient > 0, 400, 'Le coefficient doit être supérieur à 0.');
-    const key = `${entry.levelId}::${serieId ?? ''}`;
+    const key = classId ? `class::${classId}` : `${entry.levelId}::${serieId ?? ''}`;
     if (seen.has(key)) return;
     seen.add(key);
-    result.push({ levelId: entry.levelId, serieId, coefficient });
+    result.push({ levelId: entry.levelId, serieId, classId, coefficient });
   });
   return result;
 }
@@ -710,19 +716,39 @@ academicsRouter.put(
       assert(Number.isFinite(Number(input.coefficient)) && Number(input.coefficient) > 0, 400, 'Le coefficient doit être supérieur à 0.');
     }
     const coefficients = input.coefficients !== undefined ? normalizeCoefficients(input.coefficients, db) : undefined;
-    db.subjects = db.subjects.map((subject) =>
-      subject.id === id
-        ? {
-            ...subject,
-            ...(input.name !== undefined ? { name: String(input.name).trim() } : {}),
-            ...(input.code !== undefined ? { code: String(input.code).trim() } : {}),
-            ...(input.coefficient !== undefined ? { coefficient: Number(input.coefficient) } : {}),
-            ...(input.levelIds !== undefined ? { levelIds: input.levelIds } : {}),
-            ...(coefficients !== undefined ? { coefficients } : {}),
-            id,
-          }
-        : subject,
-    );
+    const existing = db.subjects.find((subject) => subject.id === id)!;
+    const nextSubject: Subject = {
+      ...existing,
+      ...(input.name !== undefined ? { name: String(input.name).trim() } : {}),
+      ...(input.code !== undefined ? { code: String(input.code).trim() } : {}),
+      ...(input.coefficient !== undefined ? { coefficient: Number(input.coefficient) } : {}),
+      ...(input.levelIds !== undefined ? { levelIds: input.levelIds } : {}),
+      ...(coefficients !== undefined ? { coefficients } : {}),
+      id,
+    };
+    const coefficientChanged =
+      nextSubject.coefficient !== existing.coefficient ||
+      JSON.stringify(nextSubject.coefficients ?? []) !== JSON.stringify(existing.coefficients ?? []);
+    if (coefficientChanged) {
+      db.coefficientHistory = db.coefficientHistory ?? [];
+      db.coefficientHistory.unshift({
+        id: uid('coef'),
+        subjectId: id,
+        subjectName: nextSubject.name,
+        date: new Date().toISOString(),
+        actor: currentUser(res).name,
+        reason: (req.body ?? {}).reason ?? 'Modification des coefficients',
+        before: { coefficient: Number(existing.coefficient) || 1, coefficients: existing.coefficients ?? [] },
+        after: { coefficient: Number(nextSubject.coefficient) || 1, coefficients: nextSubject.coefficients ?? [] },
+      });
+    }
+    db.subjects = db.subjects.map((subject) => (subject.id === id ? nextSubject : subject));
+    logActivity(db, {
+      type: 'grade',
+      title: 'Coefficients modifiés',
+      description: `${nextSubject.name} — les bulletins déjà validés conservent leurs coefficients d’origine`,
+      actor: currentUser(res).name,
+    });
     await saveDb(db);
     res.json(db.subjects.find((subject) => subject.id === id));
   }),
@@ -745,6 +771,169 @@ academicsRouter.delete(
     }));
     await saveDb(db);
     res.status(204).end();
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Gestion des coefficients par classe, copie et historique
+// ---------------------------------------------------------------------------
+
+academicsRouter.get(
+  '/coefficients/history',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const subjectId = typeof req.query.subjectId === 'string' ? req.query.subjectId : undefined;
+    const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 100));
+    res.json(
+      (db.coefficientHistory ?? [])
+        .filter((entry) => !subjectId || entry.subjectId === subjectId)
+        .slice(0, limit),
+    );
+  }),
+);
+
+academicsRouter.put(
+  '/coefficients/class/:classId',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const schoolClass = db.classes.find((item) => item.id === req.params.classId);
+    assert(schoolClass, 404, 'Classe introuvable.');
+    const input = (req.body ?? {}) as {
+      entries?: Array<{ subjectId?: string; coefficient?: number | string | null }>;
+      reason?: string;
+    };
+    assert(Array.isArray(input.entries), 400, 'La liste des coefficients est obligatoire.');
+    const actor = currentUser(res).name;
+    const now = new Date().toISOString();
+    db.coefficientHistory = db.coefficientHistory ?? [];
+    let updated = 0;
+    const subjects = db.subjects.map((subject) => ({ ...subject, coefficients: [...(subject.coefficients ?? [])] }));
+    for (const entry of input.entries ?? []) {
+      assert(typeof entry.subjectId === 'string', 400, 'Matière de coefficient invalide.');
+      const subject = subjects.find((item) => item.id === entry.subjectId);
+      if (!subject) continue;
+      const raw = entry.coefficient;
+      const hasValue = raw !== null && raw !== undefined && String(raw).trim() !== '';
+      const coefficient = hasValue ? Number(raw) : null;
+      if (hasValue) {
+        assert(Number.isFinite(coefficient) && (coefficient as number) > 0, 400, `Le coefficient de ${subject.name} doit être supérieur à 0.`);
+      }
+      const before = structuredClone(subject.coefficients ?? []);
+      const withoutClass = (subject.coefficients ?? []).filter((item) => item.classId !== schoolClass.id);
+      const after = hasValue
+        ? [
+            ...withoutClass,
+            {
+              levelId: schoolClass.levelId,
+              serieId: schoolClass.serieId ?? null,
+              classId: schoolClass.id,
+              coefficient: coefficient as number,
+            },
+          ]
+        : withoutClass;
+      if (JSON.stringify(before) === JSON.stringify(after)) continue;
+      subject.coefficients = after;
+      db.coefficientHistory.unshift({
+        id: uid('coef'),
+        subjectId: subject.id,
+        subjectName: subject.name,
+        date: now,
+        actor,
+        reason: input.reason?.trim() || `Coefficients de la classe ${schoolClass.name}`,
+        before: { coefficient: Number(subject.coefficient) || 1, coefficients: before },
+        after: { coefficient: Number(subject.coefficient) || 1, coefficients: after },
+      });
+      updated += 1;
+    }
+    db.subjects = subjects;
+    logActivity(db, {
+      type: 'grade',
+      title: 'Coefficients de classe mis à jour',
+      description: `${updated} matière(s) modifiée(s) pour ${schoolClass.name} — les bulletins validés restent inchangés`,
+      actor,
+    });
+    await saveDb(db);
+    res.json({ classId: schoolClass.id, updated, subjects: db.subjects });
+  }),
+);
+
+academicsRouter.post(
+  '/coefficients/copy',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const input = (req.body ?? {}) as {
+      fromClassId?: string;
+      toClassIds?: string[];
+      toLevelId?: string;
+      reason?: string;
+    };
+    const source = db.classes.find((item) => item.id === input.fromClassId);
+    assert(source, 404, 'Classe source introuvable.');
+    const targetIds = new Set<string>();
+    if (Array.isArray(input.toClassIds)) {
+      input.toClassIds.forEach((id) => targetIds.add(id));
+    }
+    if (input.toLevelId) {
+      db.classes
+        .filter((item) => item.levelId === input.toLevelId)
+        .forEach((item) => targetIds.add(item.id));
+    }
+    targetIds.delete(source.id);
+    assert(targetIds.size > 0, 400, 'Sélectionnez au moins une classe de destination.');
+    const targets = db.classes.filter((item) => targetIds.has(item.id));
+    assert(targets.length === targetIds.size, 400, 'Classe de destination introuvable.');
+    const actor = currentUser(res).name;
+    const now = new Date().toISOString();
+    db.coefficientHistory = db.coefficientHistory ?? [];
+    let changes = 0;
+    db.subjects = db.subjects.map((subject) => {
+      // Valeur résolue de la classe source (classe > série/niveau > niveau > général).
+      const value = resolveSubjectCoefficient(subject, source.levelId, source.serieId ?? null, source.id);
+      let coefficients = [...(subject.coefficients ?? [])];
+      let changed = false;
+      for (const target of targets) {
+        if (
+          !subject.levelIds.includes(target.levelId) &&
+          !coefficients.some((entry) => entry.classId === target.id)
+        ) {
+          continue;
+        }
+        const before = coefficients;
+        const filtered = coefficients.filter((entry) => entry.classId !== target.id);
+        const next = [
+          ...filtered,
+          { levelId: target.levelId, serieId: target.serieId ?? null, classId: target.id, coefficient: value },
+        ];
+        if (JSON.stringify(before) !== JSON.stringify(next)) {
+          coefficients = next;
+          changed = true;
+        }
+      }
+      if (!changed) return subject;
+      changes += 1;
+      db.coefficientHistory.unshift({
+        id: uid('coef'),
+        subjectId: subject.id,
+        subjectName: subject.name,
+        date: now,
+        actor,
+        reason: input.reason?.trim() || `Copie des coefficients depuis ${source.name}`,
+        before: { coefficient: Number(subject.coefficient) || 1, coefficients: subject.coefficients ?? [] },
+        after: { coefficient: Number(subject.coefficient) || 1, coefficients },
+      });
+      return { ...subject, coefficients };
+    });
+    logActivity(db, {
+      type: 'grade',
+      title: 'Coefficients copiés',
+      description: `${changes} matière(s) copiée(s) de ${source.name} vers ${targets.map((item) => item.name).join(', ')}`,
+      actor,
+    });
+    await saveDb(db);
+    res.json({ fromClassId: source.id, toClassIds: [...targetIds], subjectsUpdated: changes });
   }),
 );
 
@@ -1148,6 +1337,95 @@ academicsRouter.get(
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     res.json(snapshots);
+  }),
+);
+
+academicsRouter.post(
+  '/report-cards/generate',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as { classId?: string; termId?: string; studentIds?: string[] };
+    assert(typeof body.classId === 'string' && body.classId, 400, 'La classe est obligatoire.');
+    assert(typeof body.termId === 'string' && body.termId, 400, 'La période est obligatoire.');
+    const db = getDb();
+    assertClassAllowed(db, res, body.classId);
+    const schoolClass = db.classes.find((item) => item.id === body.classId);
+    assert(schoolClass, 404, 'Classe introuvable.');
+    const term = db.terms.find((item) => item.id === body.termId);
+    assert(term, 404, 'Période introuvable.');
+
+    let students = db.students
+      .filter((student) => student.classId === schoolClass.id && student.status === 'actif')
+      .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
+    if (Array.isArray(body.studentIds) && body.studentIds.length > 0) {
+      const requested = new Set(body.studentIds);
+      students = students.filter((student) => requested.has(student.id));
+      assert(students.length > 0, 400, 'Aucun élève valide sélectionné pour la génération.');
+    }
+
+    const snapshots: ReportCardSnapshot[] = [];
+    const skipped: string[] = [];
+    for (const student of students) {
+      const alreadyActive = (db.reportCardSnapshots ?? []).some(
+        (snapshot) =>
+          snapshot.studentId === student.id &&
+          snapshot.termId === term.id &&
+          !snapshot.reopenedAt,
+      );
+      if (alreadyActive) {
+        skipped.push(student.id);
+        continue;
+      }
+      snapshots.push({
+        id: uid('rc'),
+        studentId: student.id,
+        classId: schoolClass.id,
+        termId: term.id,
+        academicYearId: term.academicYearId,
+        createdAt: new Date().toISOString(),
+        createdBy: currentUser(res).name,
+        reason: 'generation',
+        data: buildReportCard(db, student, term),
+      });
+    }
+
+    if (snapshots.length > 0) {
+      db.reportCardSnapshots = [...(db.reportCardSnapshots ?? []), ...snapshots];
+      logActivity(db, {
+        type: 'grade',
+        title: 'Bulletins générés',
+        description: `${schoolClass.name} · ${term.name} · ${snapshots.length} bulletin(s) généré(s)${skipped.length > 0 ? `, ${skipped.length} déjà existant(s)` : ''}`,
+        actor: currentUser(res).name,
+      });
+      await saveDb(db);
+    }
+    res.status(201).json({ created: snapshots.length, skipped: skipped.length, snapshots });
+  }),
+);
+
+academicsRouter.post(
+  '/report-card-snapshots/:id/reopen',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as { reason?: string };
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    assert(reason.length >= 3, 400, 'Le motif de réouverture est obligatoire.');
+    const db = getDb();
+    const snapshot = (db.reportCardSnapshots ?? []).find((item) => item.id === req.params.id);
+    assert(snapshot, 404, 'Bulletin archivé introuvable.');
+    assertClassAllowed(db, res, snapshot.classId);
+    assert(!snapshot.reopenedAt, 400, 'Ce bulletin a déjà été rouvert.');
+    snapshot.reopenedAt = new Date().toISOString();
+    snapshot.reopenedBy = currentUser(res).name;
+    snapshot.reopenReason = reason;
+    logActivity(db, {
+      type: 'grade',
+      title: 'Bulletin rouvert',
+      description: `${snapshot.data.student.firstName} ${snapshot.data.student.lastName} · ${snapshot.data.term.name} · Motif : ${reason}`,
+      actor: currentUser(res).name,
+    });
+    await saveDb(db);
+    res.json(snapshot);
   }),
 );
 

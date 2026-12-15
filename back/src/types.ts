@@ -120,11 +120,28 @@ export interface Serie {
   levelIds: string[];
 }
 
-/** Coefficient spécifique d'une matière pour un niveau et, éventuellement, une série. */
+/**
+ * Coefficient spécifique d'une matière.
+ * Priorité de résolution : classe > niveau + série > niveau > coefficient général.
+ * `classId` est facultatif (rétrocompatible avec les anciens coefficients).
+ */
 export interface SubjectCoefficient {
   levelId: string;
   serieId: string | null;
+  classId?: string | null;
   coefficient: number;
+}
+
+/** Historique des modifications de coefficients (jamais tronqué). */
+export interface CoefficientHistoryEntry {
+  id: string;
+  subjectId: string;
+  subjectName: string;
+  date: string;
+  actor: string;
+  reason: string;
+  before: { coefficient: number; coefficients: SubjectCoefficient[] };
+  after: { coefficient: number; coefficients: SubjectCoefficient[] };
 }
 
 /** Type d'évaluation configurable (interrogation, devoir, composition…). */
@@ -200,7 +217,10 @@ export interface ReportCardSnapshot {
   academicYearId: string | null;
   createdAt: string;
   createdBy: string;
-  reason: 'cloture' | 'validation';
+  reason: 'cloture' | 'validation' | 'generation';
+  reopenedAt?: string;
+  reopenedBy?: string;
+  reopenReason?: string;
   data: ReportCardData;
 }
 
@@ -442,10 +462,19 @@ export interface InstallmentPlan {
   createdBy: string;
   note: string;
   createdAt: string;
-  status: 'actif' | 'termine' | 'annule';
+  status: 'actif' | 'termine' | 'annule' | 'remplace';
   cancelledAt?: string;
   cancelledBy?: string;
   cancelReason?: string;
+  /** Échéancier précédent remplacé par une révision (historique conservé). */
+  previousPlanId?: string | null;
+  /** Plan qui remplace celui-ci le cas échéant. */
+  replacedByPlanId?: string | null;
+  replacedAt?: string;
+  replacedBy?: string;
+  replaceReason?: string;
+  /** Journal des modifications du plan (report, révision…). */
+  history?: Array<{ date: string; actor: string; action: string; note: string }>;
 }
 
 export interface Installment {
@@ -458,6 +487,44 @@ export interface Installment {
   amount: number;
   dueDate: string;
   invoiceId: string;
+  /** Date d'échéance initiale avant report. */
+  originalDueDate?: string;
+  deferredAt?: string;
+  deferredBy?: string;
+  deferReason?: string;
+}
+
+export type InstallmentStatus =
+  | 'a_venir'
+  | 'partielle'
+  | 'payee'
+  | 'retard'
+  | 'reportee'
+  | 'annulee';
+
+/** Politique de paiement paramétrable par année, niveau ou classe. */
+export interface PaymentPolicy {
+  id: string;
+  academicYearId: string;
+  levelId: string | null;
+  classId: string | null;
+  /** Minimum à verser à l'inscription : montant fixe ou pourcentage du net. */
+  minInitialType: 'montant' | 'pourcentage';
+  minInitialValue: number;
+  /** Nombre de tranches proposé par défaut. */
+  defaultInstallments: number;
+  /** Écart en mois entre deux échéances. */
+  frequencyMonths: number;
+  /** Dates d'échéance proposées par défaut (AAAA-MM-JJ). */
+  defaultDueDates: string[];
+  allowFreePayment: boolean;
+  allowInstallments: boolean;
+  allowDeferral: boolean;
+  allowScheduleEdit: boolean;
+  allowEnrollWithoutPayment: boolean;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface InvoiceLine {
@@ -520,6 +587,17 @@ export interface Payment {
   cancelledAt?: string;
   cancelledBy?: string;
   cancelReason?: string;
+  /** Identité du payeur si différente de l'élève. */
+  payerName?: string;
+  /** Référence de transaction (mobile money, chèque, virement…). */
+  transactionRef?: string;
+  /** Clé d'idempotence pour empêcher les doublons. */
+  idempotencyKey?: string;
+  /** Opération groupée (paiement familial multi-enfants). */
+  operationId?: string;
+  /** Trop-perçu explicitement autorisé et justifié. */
+  overpaymentAmount?: number;
+  overpaymentReason?: string;
 }
 
 /** Relance manuelle adressée aux responsables d'un élève. */
@@ -666,6 +744,8 @@ export interface Database {
   attendance: AttendanceRecord[];
   feeCategories: FeeCategory[];
   feeStructures: FeeStructure[];
+  paymentPolicies: PaymentPolicy[];
+  coefficientHistory: CoefficientHistoryEntry[];
   studentFees: StudentFee[];
   invoices: Invoice[];
   payments: Payment[];

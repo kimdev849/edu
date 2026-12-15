@@ -71,6 +71,8 @@ export function seedDatabase(): Database {
     attendance: [],
     feeCategories: [],
     feeStructures: [],
+    paymentPolicies: [],
+    coefficientHistory: [],
     studentFees: [],
     invoices: [],
     payments: [],

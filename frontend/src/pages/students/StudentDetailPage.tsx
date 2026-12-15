@@ -8,10 +8,12 @@ import {
   BookOpen,
   CalendarDays,
   Droplets,
+  FileText,
   Mail,
   MapPin,
   Pencil,
   Phone,
+  Printer,
   ReceiptText,
   ShieldAlert,
   UserRound,
@@ -31,15 +33,21 @@ import { DataTable, type Column } from '@/components/ui/DataTable';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useAuth } from '@/hooks/useAuth';
 import { useDataVersion } from '@/hooks/useDataVersion';
+import { useSchoolSettings } from '@/hooks/useSchoolSettings';
+import { useToast } from '@/hooks/useToast';
 import { studentsService } from '@/services/students.service';
 import { academicsService } from '@/services/academics.service';
 import { attendanceService } from '@/services/attendance.service';
 import { disciplineService } from '@/services/discipline.service';
-import { studentAccountService } from '@/services/finance.service';
+import { feeCategoriesService, studentAccountService } from '@/services/finance.service';
+import type { FeeCategory } from '@/types';
 import { staffService, type StaffDirectoryEntry } from '@/services/staff.service';
 import { StudentFormModal } from '@/modules/students/StudentFormModal';
 import { StudentTransferModal } from '@/modules/students/StudentTransferModal';
 import { ReEnrollModal } from '@/modules/students/ReEnrollModal';
+import { PaymentModal } from '@/modules/finance/PaymentModal';
+import { ScheduleModal } from '@/modules/finance/ScheduleModal';
+import { buildReceiptHtml, buildStudentAccountHtml, openPrintWindow } from '@/utils/finance-docs';
 import { findCurrentAcademicYear } from '@/utils/academic';
 import {
   ATTENDANCE_LABELS,
@@ -91,6 +99,8 @@ export function StudentDetailPage() {
   const navigate = useNavigate();
   const { can } = useAuth();
   const version = useDataVersion();
+  const toast = useToast();
+  const settings = useSchoolSettings();
   const [student, setStudent] = useState<Student | null>(null);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [account, setAccount] = useState<StudentAccount | null>(null);
@@ -105,6 +115,9 @@ export function StudentDetailPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [reEnrollOpen, setReEnrollOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [categories, setCategories] = useState<FeeCategory[]>([]);
   const canManage = can('students.manage');
   const visibleTabItems = tabItems.filter((item) => {
     if (item.key === 'academics') return can('academics.view');
@@ -167,6 +180,11 @@ export function StudentDetailPage() {
     };
   }, [id, version, can]);
 
+  useEffect(() => {
+    if (!can('finance.view')) return;
+    feeCategoriesService.list(true).then(setCategories).catch(() => undefined);
+  }, [can]);
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -194,6 +212,20 @@ export function StudentDetailPage() {
     : undefined;
   const invoices = account?.invoices ?? [];
   const payments = account?.payments ?? [];
+  const activePlan = account?.plans.find((plan) => plan.status === 'actif') ?? null;
+  const categoryBreakdown = invoices.reduce<Record<string, { name: string; invoiced: number; paid: number; balance: number }>>(
+    (acc, row) => {
+      const key = row.invoice.categoryId ?? 'autre';
+      const name = categories.find((category) => category.id === key)?.name ?? 'Autres frais';
+      const entry = acc[key] ?? { name, invoiced: 0, paid: 0, balance: 0 };
+      entry.invoiced += row.invoice.amount;
+      entry.paid += row.paid;
+      entry.balance += row.balance;
+      acc[key] = entry;
+      return acc;
+    },
+    {},
+  );
   const invoiced = account?.summary.invoiced ?? 0;
   const paid = account?.summary.paid ?? 0;
   const balance = account?.summary.balance ?? 0;
@@ -271,6 +303,32 @@ export function StudentDetailPage() {
       header: 'Montant',
       align: 'right',
       render: (row) => <span className="text-xs font-semibold text-slate-700">{formatCurrency(row.amount)}</span>,
+    },
+    {
+      key: 'actions',
+      header: '',
+      align: 'right',
+      render: (row) =>
+        row.status === 'annule' ? (
+          <Badge tone="danger">Annulé</Badge>
+        ) : (
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Imprimer le reçu"
+            aria-label={`Imprimer le reçu ${row.receiptNumber}`}
+            disabled={!settings}
+            onClick={() => {
+              if (!settings) return;
+              openPrintWindow(
+                `Reçu ${row.receiptNumber}`,
+                buildReceiptHtml(row, settings, account?.yearName ?? ''),
+              );
+            }}
+          >
+            <Printer size={14} />
+          </Button>
+        ),
     },
   ];
 
@@ -354,16 +412,32 @@ export function StudentDetailPage() {
                 </p>
               </div>
             </div>
-            {canManage ? (
-              <div className="flex flex-wrap gap-2 print:hidden">
-                <Button variant="outline" icon={<ArrowRightLeft size={15} />} onClick={() => setTransferOpen(true)}>
-                  Changer de classe
+            <div className="flex flex-wrap gap-2 print:hidden">
+              {can('academics.view') ? (
+                <Button
+                  variant="outline"
+                  icon={<FileText size={15} />}
+                  onClick={() => navigate(`/academics/report-cards?student=${encodeURIComponent(student.id)}`)}
+                >
+                  Bulletins
                 </Button>
-                <Button icon={<Pencil size={15} />} onClick={() => setFormOpen(true)}>
-                  Modifier
+              ) : null}
+              {can('finance.manage') ? (
+                <Button variant="secondary" icon={<Wallet size={15} />} onClick={() => setPaymentOpen(true)}>
+                  Encaisser
                 </Button>
-              </div>
-            ) : null}
+              ) : null}
+              {canManage ? (
+                <>
+                  <Button variant="outline" icon={<ArrowRightLeft size={15} />} onClick={() => setTransferOpen(true)}>
+                    Changer de classe
+                  </Button>
+                  <Button icon={<Pencil size={15} />} onClick={() => setFormOpen(true)}>
+                    Modifier
+                  </Button>
+                </>
+              ) : null}
+            </div>
           </div>
 
           <div className="mt-5 grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -554,7 +628,25 @@ export function StudentDetailPage() {
                 <p className="text-xs text-slate-500">
                   Année scolaire : <span className="font-medium text-navy-900">{account?.yearName || '—'}</span>
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<Printer size={13} />}
+                    disabled={!account || !settings}
+                    onClick={() => {
+                      if (!account || !settings) {
+                        toast.error('Situation financière indisponible.');
+                        return;
+                      }
+                      openPrintWindow(
+                        `Situation financière — ${account.studentName}`,
+                        buildStudentAccountHtml(account, settings, account.yearName),
+                      );
+                    }}
+                  >
+                    Imprimer la situation
+                  </Button>
                   <Button
                     variant="secondary"
                     size="sm"
@@ -568,12 +660,47 @@ export function StudentDetailPage() {
                     variant="secondary"
                     size="sm"
                     icon={<Wallet size={13} />}
-                    onClick={() => navigate('/finance/paiements')}
+                    disabled={!can('finance.manage')}
+                    onClick={() => setPaymentOpen(true)}
                   >
-                    Encaisser
+                    Encaisser un paiement
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<CalendarDays size={13} />}
+                    disabled={!can('finance.manage') || !account}
+                    onClick={() => setScheduleOpen(true)}
+                  >
+                    {activePlan ? 'Modifier l’échéancier' : 'Créer un échéancier'}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    icon={<UserRound size={13} />}
+                    disabled={!can('finance.view')}
+                    onClick={() => navigate('/finance/familles')}
+                  >
+                    Compte familial
                   </Button>
                 </div>
               </div>
+              {Object.keys(categoryBreakdown).length > 0 ? (
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  {Object.entries(categoryBreakdown).map(([key, entry]) => (
+                    <div key={key} className="rounded-lg border border-slate-100 p-3">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{entry.name}</p>
+                      <p className="mt-1 text-sm font-semibold text-navy-900">{formatCurrency(entry.invoiced)}</p>
+                      <p className="text-[11px] text-slate-500">
+                        Payé {formatCurrency(entry.paid)} · reste{' '}
+                        <span className={entry.balance > 0 ? 'font-semibold text-rose-600' : 'text-emerald-600'}>
+                          {formatCurrency(entry.balance)}
+                        </span>
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <div className="rounded-lg border border-slate-100 p-4">
                   <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Net facturé</p>
@@ -740,6 +867,20 @@ export function StudentDetailPage() {
       <StudentFormModal open={formOpen} onClose={() => setFormOpen(false)} student={student} classes={classes} onSaved={() => undefined} />
       <StudentTransferModal open={transferOpen} onClose={() => setTransferOpen(false)} student={student} classes={classes} onSaved={() => undefined} />
       <ReEnrollModal open={reEnrollOpen} onClose={() => setReEnrollOpen(false)} student={student} years={years} classes={classes} onSaved={() => undefined} />
+      <PaymentModal
+        open={paymentOpen}
+        onClose={() => setPaymentOpen(false)}
+        onSaved={() => setPaymentOpen(false)}
+        studentId={student.id}
+      />
+      <ScheduleModal
+        open={scheduleOpen}
+        onClose={() => setScheduleOpen(false)}
+        onSaved={() => setScheduleOpen(false)}
+        studentId={student.id}
+        academicYearId={account?.academicYearId ?? undefined}
+        revisePlan={activePlan ? { id: activePlan.id, label: activePlan.label } : null}
+      />
     </>
   );
 }

@@ -1,5 +1,5 @@
 import type { SchoolIdentity } from '@/types';
-import type { InvoiceRowModel, PaymentRowModel } from '@/services/finance.service';
+import type { InvoiceRowModel, PaymentRowModel, StudentAccount } from '@/services/finance.service';
 import { formatCurrency, formatDate, formatDateTime } from '@/utils/format';
 
 function esc(value: unknown): string {
@@ -130,22 +130,136 @@ export function buildInvoiceHtml(
   `;
 }
 
+export function buildStudentAccountHtml(
+  account: StudentAccount,
+  settings: SchoolIdentity,
+  yearName: string,
+): string {
+  const invoices = account.invoices
+    .map(
+      (row) => `<tr>
+        <td>${esc(row.invoice.label)}</td>
+        <td>${formatDate(row.invoice.dueDate)}</td>
+        <td>${esc(
+          row.status === 'payee'
+            ? 'Payée'
+            : row.status === 'partielle'
+              ? 'Partielle'
+              : row.status === 'retard'
+                ? 'En retard'
+                : row.status === 'annulee'
+                  ? 'Annulée'
+                  : row.status === 'brouillon'
+                    ? 'Brouillon'
+                    : 'Émise',
+        )}</td>
+        <td class="right">${formatCurrency(row.invoice.amount)}</td>
+        <td class="right">${formatCurrency(row.paid)}</td>
+        <td class="right">${formatCurrency(row.balance)}</td>
+      </tr>`,
+    )
+    .join('');
+  const payments = account.payments
+    .filter((payment) => payment.status !== 'annule')
+    .map(
+      (payment) => `<tr>
+        <td>${formatDate(payment.date)}</td>
+        <td>${esc(payment.receiptNumber)}</td>
+        <td>${esc(payment.methodLabel)}</td>
+        <td>${esc(payment.recordedBy)}</td>
+        <td class="right">${formatCurrency(payment.amount)}</td>
+      </tr>`,
+    )
+    .join('');
+  const installments = account.installments
+    .map(
+      (item) => `<tr>
+        <td>${esc(item.planLabel)} · ${esc(item.label)}</td>
+        <td>${formatDate(item.dueDate)}</td>
+        <td class="right">${formatCurrency(item.amount)}</td>
+        <td class="right">${formatCurrency(item.paid)}</td>
+        <td class="right">${formatCurrency(item.balance)}</td>
+      </tr>`,
+    )
+    .join('');
+  const discounts = account.discounts
+    .map(
+      (discount) => `<tr>
+        <td>${esc(discount.reason)}</td>
+        <td>${esc(
+          discount.type === 'pourcentage'
+            ? `${discount.value} %`
+            : discount.type === 'montant'
+              ? formatCurrency(discount.value)
+              : discount.type === 'bourse'
+                ? 'Bourse'
+                : 'Exonération',
+        )}</td>
+        <td>${formatDate(discount.validFrom)}${discount.validTo ? ` → ${formatDate(discount.validTo)}` : ''}</td>
+      </tr>`,
+    )
+    .join('');
+
+  return `
+    ${header(settings, 'Situation financière de l’élève')}
+    <div class="meta">
+      <div><span>Élève</span><span>${esc(account.studentName)}</span></div>
+      <div><span>Matricule</span><span>${esc(account.matricule)}</span></div>
+      <div><span>Classe</span><span>${esc(account.className)}</span></div>
+      <div><span>Année scolaire</span><span>${esc(account.yearName || yearName)}</span></div>
+    </div>
+    <div class="totals" style="width:100%; margin-left:0; display:grid; grid-template-columns:repeat(4,1fr); gap:8px;">
+      <div style="display:block; border:1px solid #e2e8f0; border-radius:8px; padding:8px;"><span style="display:block; font-size:9px; text-transform:uppercase; color:#64748b;">Net facturé</span><strong>${formatCurrency(account.summary.invoiced)}</strong></div>
+      <div style="display:block; border:1px solid #e2e8f0; border-radius:8px; padding:8px;"><span style="display:block; font-size:9px; text-transform:uppercase; color:#64748b;">Total payé</span><strong>${formatCurrency(account.summary.paid)}</strong></div>
+      <div style="display:block; border:1px solid #e2e8f0; border-radius:8px; padding:8px;"><span style="display:block; font-size:9px; text-transform:uppercase; color:#64748b;">Solde restant</span><strong>${formatCurrency(account.summary.balance)}</strong></div>
+      <div style="display:block; border:1px solid #e2e8f0; border-radius:8px; padding:8px;"><span style="display:block; font-size:9px; text-transform:uppercase; color:#64748b;">Dont en retard</span><strong>${formatCurrency(account.summary.overdue)}</strong></div>
+    </div>
+    <h3 style="font-size:12px; margin:18px 0 4px; color:#244b3c;">Factures</h3>
+    <table>
+      <thead><tr><th>Libellé</th><th>Échéance</th><th>Statut</th><th class="right">Montant</th><th class="right">Payé</th><th class="right">Solde</th></tr></thead>
+      <tbody>${invoices || '<tr><td colspan="6" class="muted">Aucune facture</td></tr>'}</tbody>
+    </table>
+    <h3 style="font-size:12px; margin:18px 0 4px; color:#244b3c;">Historique des paiements et reçus</h3>
+    <table>
+      <thead><tr><th>Date</th><th>Reçu</th><th>Mode</th><th>Encaissé par</th><th class="right">Montant</th></tr></thead>
+      <tbody>${payments || '<tr><td colspan="5" class="muted">Aucun paiement</td></tr>'}</tbody>
+    </table>
+    ${installments ? `<h3 style="font-size:12px; margin:18px 0 4px; color:#244b3c;">Échéancier</h3>
+    <table>
+      <thead><tr><th>Tranche</th><th>Échéance</th><th class="right">Montant</th><th class="right">Payé</th><th class="right">Solde</th></tr></thead>
+      <tbody>${installments}</tbody>
+    </table>` : ''}
+    ${discounts ? `<h3 style="font-size:12px; margin:18px 0 4px; color:#244b3c;">Réductions accordées</h3>
+    <table>
+      <thead><tr><th>Motif</th><th>Type / valeur</th><th>Validité</th></tr></thead>
+      <tbody>${discounts}</tbody>
+    </table>` : ''}
+    <div class="signature"><div>Le comptable</div><div>Le responsable légal</div></div>
+    ${footer(settings)}
+  `;
+}
+
 export function buildReceiptHtml(
   payment: PaymentRowModel,
   settings: SchoolIdentity,
   yearName: string,
+  remainingBalance?: number | null,
 ): string {
   return `
     ${header(settings, 'Reçu de paiement')}
     <div class="meta">
       <div><span>Numéro de reçu</span><span>${esc(payment.receiptNumber)}</span></div>
-      <div><span>Date</span><span>${formatDateTime(payment.date)}</span></div>
+      <div><span>Date et heure</span><span>${esc(formatDateTime(payment.date))}</span></div>
       <div><span>Élève</span><span>${esc(payment.studentName)}</span></div>
       <div><span>Matricule</span><span>${esc(payment.matricule)}</span></div>
       <div><span>Classe</span><span>${esc(payment.className)}</span></div>
       <div><span>Année scolaire</span><span>${esc(yearName)}</span></div>
+      <div><span>Payeur</span><span>${esc(payment.payerName || '—')}</span></div>
+      <div><span>Nature du paiement</span><span>${esc(payment.method === 'autre' ? payment.methodLabel : 'Règlement de scolarité')}</span></div>
       <div><span>Mode de paiement</span><span>${esc(payment.methodLabel)}</span></div>
+      <div><span>Référence de transaction</span><span>${esc(payment.transactionRef || '—')}</span></div>
       <div><span>Encaissé par</span><span>${esc(payment.recordedBy)}</span></div>
+      ${remainingBalance !== undefined && remainingBalance !== null ? `<div><span>Montant restant à payer</span><span>${formatCurrency(remainingBalance)}</span></div>` : ''}
     </div>
     <table>
       <thead><tr><th>Facture réglée</th><th class="right">Montant affecté</th></tr></thead>

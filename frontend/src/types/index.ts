@@ -111,7 +111,19 @@ export interface Serie {
 export interface SubjectCoefficient {
   levelId: string;
   serieId: string | null;
+  classId?: string | null;
   coefficient: number;
+}
+
+export interface CoefficientHistoryEntry {
+  id: string;
+  subjectId: string;
+  subjectName: string;
+  date: string;
+  actor: string;
+  reason: string;
+  before: { coefficient: number; coefficients: SubjectCoefficient[] };
+  after: { coefficient: number; coefficients: SubjectCoefficient[] };
 }
 
 export interface EvaluationType {
@@ -225,7 +237,10 @@ export interface ReportCardSnapshot {
   academicYearId: string | null;
   createdAt: string;
   createdBy: string;
-  reason: 'cloture' | 'validation';
+  reason: 'cloture' | 'validation' | 'generation';
+  reopenedAt?: string;
+  reopenedBy?: string;
+  reopenReason?: string;
   data: ReportCardData;
 }
 
@@ -396,10 +411,16 @@ export interface InstallmentPlan {
   createdBy: string;
   note: string;
   createdAt: string;
-  status: 'actif' | 'termine' | 'annule';
+  status: 'actif' | 'termine' | 'annule' | 'remplace';
   cancelledAt?: string;
   cancelledBy?: string;
   cancelReason?: string;
+  previousPlanId?: string | null;
+  replacedByPlanId?: string | null;
+  replacedAt?: string;
+  replacedBy?: string;
+  replaceReason?: string;
+  history?: Array<{ date: string; actor: string; action: string; note: string }>;
 }
 
 export interface Installment {
@@ -412,6 +433,38 @@ export interface Installment {
   amount: number;
   dueDate: string;
   invoiceId: string;
+  originalDueDate?: string;
+  deferredAt?: string;
+  deferredBy?: string;
+  deferReason?: string;
+}
+
+export type InstallmentStatus =
+  | 'a_venir'
+  | 'partielle'
+  | 'payee'
+  | 'retard'
+  | 'reportee'
+  | 'annulee';
+
+export interface PaymentPolicy {
+  id: string;
+  academicYearId: string;
+  levelId: string | null;
+  classId: string | null;
+  minInitialType: 'montant' | 'pourcentage';
+  minInitialValue: number;
+  defaultInstallments: number;
+  frequencyMonths: number;
+  defaultDueDates: string[];
+  allowFreePayment: boolean;
+  allowInstallments: boolean;
+  allowDeferral: boolean;
+  allowScheduleEdit: boolean;
+  allowEnrollWithoutPayment: boolean;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface InvoiceLine {
@@ -469,6 +522,12 @@ export interface Payment {
   cancelledAt?: string;
   cancelledBy?: string;
   cancelReason?: string;
+  payerName?: string;
+  transactionRef?: string;
+  idempotencyKey?: string;
+  operationId?: string;
+  overpaymentAmount?: number;
+  overpaymentReason?: string;
 }
 
 export interface Reminder {
@@ -628,6 +687,8 @@ export interface Database {
   attendance: AttendanceRecord[];
   feeCategories: FeeCategory[];
   feeStructures: FeeStructure[];
+  paymentPolicies: PaymentPolicy[];
+  coefficientHistory: CoefficientHistoryEntry[];
   studentFees: StudentFee[];
   invoices: Invoice[];
   payments: Payment[];

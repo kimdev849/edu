@@ -60,24 +60,37 @@ export function evaluationLabel(db: Database, typeId: string): string {
 }
 
 /**
- * Coefficient applicable à une matière pour un niveau et une série donnés.
- * Priorité : coefficient de la série > coefficient du niveau > coefficient
- * par défaut de la matière. Aucun coefficient n'est codé en dur dans les
- * routes ou l'interface.
+ * Coefficient applicable à une matière pour une classe, un niveau et une série.
+ * Priorité : coefficient de la classe > coefficient niveau + série > coefficient
+ * du niveau > coefficient général de la matière. Aucun coefficient n'est codé
+ * en dur dans les routes ou l'interface.
  */
 export function resolveSubjectCoefficient(
   subject: Subject,
   levelId: string | null | undefined,
   serieId: string | null | undefined,
+  classId?: string | null,
 ): number {
   const entries = subject.coefficients ?? [];
+  if (classId) {
+    const byClass = entries.find((entry) => entry.classId === classId);
+    if (byClass && Number(byClass.coefficient) > 0) return Number(byClass.coefficient);
+  }
   if (levelId) {
     if (serieId) {
-      const bySerie = entries.find((entry) => entry.levelId === levelId && entry.serieId === serieId);
+      const bySerie = entries.find(
+        (entry) =>
+          entry.levelId === levelId &&
+          entry.serieId === serieId &&
+          (!entry.classId || entry.classId === null),
+      );
       if (bySerie && Number(bySerie.coefficient) > 0) return Number(bySerie.coefficient);
     }
     const byLevel = entries.find(
-      (entry) => entry.levelId === levelId && (entry.serieId === null || entry.serieId === undefined),
+      (entry) =>
+        entry.levelId === levelId &&
+        (entry.serieId === null || entry.serieId === undefined) &&
+        (!entry.classId || entry.classId === null),
     );
     if (byLevel && Number(byLevel.coefficient) > 0) return Number(byLevel.coefficient);
   }
@@ -116,6 +129,7 @@ function computeSubjectResult(
   levelId: string | undefined,
   serieId: string | null | undefined,
   evaluationTypes: EvaluationType[],
+  classId?: string | null,
 ): ReportCardSubjectResult | null {
   const exempted = (db.gradeExemptions ?? []).some(
     (entry) => entry.studentId === studentId && entry.subjectId === subject.id && entry.termId === termId,
@@ -125,7 +139,7 @@ function computeSubjectResult(
   );
   if (!subjectApplicable(subject, levelId, subjectGrades.length > 0)) return null;
 
-  const coefficient = resolveSubjectCoefficient(subject, levelId, serieId);
+  const coefficient = resolveSubjectCoefficient(subject, levelId, serieId, classId);
   if (exempted) {
     return {
       subject,
@@ -218,6 +232,7 @@ export function computeStudentResult(
         schoolClass.levelId,
         schoolClass.serieId ?? null,
         evaluationTypes,
+        schoolClass.id,
       ),
     )
     .filter((result): result is ReportCardSubjectResult => result !== null);
@@ -341,7 +356,7 @@ export function computeAnnualAverage(
           ? weightedAverage(
               subjectAverages.map((item) => ({
                 score: item.average,
-                coefficient: resolveSubjectCoefficient(item.subject, schoolClass.levelId, schoolClass.serieId ?? null),
+                coefficient: resolveSubjectCoefficient(item.subject, schoolClass.levelId, schoolClass.serieId ?? null, schoolClass.id),
               })),
             )
           : null;

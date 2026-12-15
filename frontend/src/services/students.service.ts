@@ -10,7 +10,45 @@ export interface StudentFilters {
   gender?: Gender | '';
 }
 
-export type StudentInput = Omit<Student, 'id' | 'matricule' | 'createdAt' | 'history'>;
+export interface StudentEnrollmentPayload {
+  academicYearId?: string;
+  initialPayment?: {
+    amount: number;
+    method?: string;
+    methodLabel?: string;
+    date?: string;
+    payerName?: string;
+    transactionRef?: string;
+  };
+  discounts?: Array<{
+    type: 'pourcentage' | 'montant' | 'bourse' | 'exoneration';
+    value?: number;
+    reason?: string;
+    categoryId?: string | null;
+    feeStructureId?: string | null;
+  }>;
+  plan?: {
+    label?: string;
+    note?: string;
+    installments: Array<{ amount: number; dueDate: string; label?: string }>;
+  } | null;
+  overridePolicyReason?: string;
+}
+
+export type StudentInput = Omit<Student, 'id' | 'matricule' | 'createdAt' | 'history'> & {
+  enrollment?: StudentEnrollmentPayload;
+};
+
+export type StudentCreated = Student & {
+  generatedInvoices?: number;
+  enrollment?: {
+    fees: number;
+    invoices: number;
+    discounts: unknown[];
+    payment: unknown;
+    plan: unknown;
+  };
+};
 
 function matchesFilters(student: Student, filters: StudentFilters): boolean {
   if (filters.classId && student.classId !== filters.classId) return false;
@@ -37,11 +75,13 @@ const localStudentsService = {
     return student ? clone(student) : null;
   },
 
-  async create(input: StudentInput): Promise<Student> {
+  async create(input: StudentInput): Promise<StudentCreated> {
     await delay(220);
     const db = getDb();
+    const { enrollment: _enrollment, ...studentFields } = input;
+    void _enrollment;
     const student: Student = {
-      ...input,
+      ...studentFields,
       id: uid('std'),
       matricule: nextMatricule('ELV', db.students.map((item) => item.matricule)),
       history: [],
@@ -186,8 +226,8 @@ const remoteStudentsService: typeof localStudentsService = {
     }
   },
 
-  create: (input) =>
-    apiMutate<Student>('/students', { method: 'POST', body: JSON.stringify(input) }),
+  create: (input: StudentInput) =>
+    apiMutate<StudentCreated>('/students', { method: 'POST', body: JSON.stringify(input) }),
 
   update: (id, input) =>
     apiMutate<Student>(`/students/${encodeURIComponent(id)}`, {

@@ -391,6 +391,63 @@ async function main() {
   report = (await request('GET', `/academics/report-cards/${c1.id}?termId=${trimestre1.id}`, adminToken)).data;
   check('Moyenne annuelle calculée', report.annual.periods.length >= 1 && (report.annual.average === null || report.annual.average >= 0));
 
+  // -------------------------------------------------------------------------
+  console.log('\n== Génération groupée et réouverture tracée des bulletins ==');
+  res = await request('POST', '/academics/terms', adminToken, {
+    name: 'Trimestre 2 Audit',
+    academicYearId: trimestre1.academicYearId,
+    startDate: '2027-01-04',
+    endDate: '2027-03-31',
+    kind: 'trimestre',
+    cycle: 'college',
+    order: 60,
+    weight: 1,
+  });
+  check('Période de test créée', res.status === 201, JSON.stringify(res));
+  const trimestre2 = res.data;
+
+  res = await request('POST', '/academics/report-cards/generate', adminToken, {
+    classId: sixieme.id,
+    termId: trimestre2.id,
+    studentIds: [c1.id, c2.id],
+  });
+  check(
+    'Génération groupée de la classe',
+    res.status === 201 && res.data.created === 2 && res.data.skipped === 0 && res.data.snapshots.every((s) => s.reason === 'generation'),
+    JSON.stringify(res),
+  );
+  res = await request('POST', '/academics/report-cards/generate', adminToken, {
+    classId: sixieme.id,
+    termId: trimestre2.id,
+    studentIds: [c1.id, c2.id],
+  });
+  check('Aucune double génération (doublons ignorés)', res.status === 201 && res.data.created === 0 && res.data.skipped === 2, JSON.stringify(res));
+
+  res = await request('POST', `/academics/report-cards/generate`, teacherToken, {
+    classId: sixieme.id,
+    termId: trimestre2.id,
+    studentIds: [c1.id],
+  });
+  check('Enseignant ne génère pas les bulletins de la classe', res.status === 403, JSON.stringify(res));
+
+  const genSnapshots = (await request('GET', `/academics/report-card-snapshots?classId=${sixieme.id}&termId=${trimestre2.id}`, adminToken)).data;
+  const genSnapshot = genSnapshots.find((s) => s.studentId === c1.id && s.reason === 'generation');
+  check('Instantané généré retrouvé', Boolean(genSnapshot));
+  res = await request('POST', `/academics/report-card-snapshots/${genSnapshot.id}/reopen`, adminToken, { reason: 'Correction de note test' });
+  check('Réouverture tracée d’un bulletin généré', res.status === 200 && Boolean(res.data.reopenedAt) && res.data.reopenReason === 'Correction de note test' && snapshots.length >= 0, JSON.stringify(res));
+  const afterReopen = (await request('GET', `/academics/report-card-snapshots?classId=${sixieme.id}&termId=${trimestre2.id}`, adminToken)).data;
+  check('Ancien instantané conservé après réouverture', afterReopen.some((s) => s.id === genSnapshot.id && Boolean(s.reopenedAt)));
+  res = await request('POST', `/academics/report-card-snapshots/${genSnapshot.id}/reopen`, adminToken, { reason: 'Deuxième essai' });
+  check('Réouverture en double refusée', res.status === 400, JSON.stringify(res));
+  res = await request('POST', '/academics/report-cards/generate', adminToken, {
+    classId: sixieme.id,
+    termId: trimestre2.id,
+    studentIds: [c1.id],
+  });
+  check('Nouvelle génération possible après réouverture', res.status === 201 && res.data.created === 1, JSON.stringify(res));
+  res = await request('POST', `/academics/report-card-snapshots/${genSnapshot.id}/reopen`, teacherToken, { reason: 'Tentative enseignant' });
+  check('Enseignant ne rouvre pas un bulletin', res.status === 403, JSON.stringify(res));
+
   console.log(`\nRésultat : ${passed} test(s) réussi(s), ${failures} échec(s).`);
   if (failures > 0) process.exit(1);
 }

@@ -6,11 +6,14 @@ import type {
   FeeStructure,
   FinancialActivity,
   InstallmentPlan,
+  InstallmentStatus,
   Invoice,
   Payment,
   PaymentAllocation,
   PaymentMethod,
+  PaymentPolicy,
   Reminder,
+  Student,
   StudentFee,
 } from '@/types';
 import { apiMutate, apiRequest, queryString } from '@/services/api';
@@ -193,6 +196,10 @@ export interface PaymentInput {
   note: string;
   invoiceId?: string;
   allocations?: PaymentAllocation[];
+  payerName?: string;
+  transactionRef?: string;
+  idempotencyKey?: string;
+  overpaymentReason?: string;
 }
 
 export interface InvoiceInput {
@@ -316,7 +323,10 @@ export const paymentsService = {
   list: (filters: FinanceQuery = {}) => apiRequest<PaymentRowModel[]>(`/finance/payments${query(filters)}`),
   find: (id: string) => apiRequest<PaymentRowModel>(`/finance/payments/${encodeURIComponent(id)}`),
   record: (input: PaymentInput) =>
-    apiMutate<PaymentRowModel>('/finance/payments', { method: 'POST', body: JSON.stringify(input) }),
+    apiMutate<PaymentRowModel & { impact?: PaymentImpact }>('/finance/payments', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
   cancel: (id: string, reason: string) =>
     apiMutate<PaymentRowModel>(`/finance/payments/${encodeURIComponent(id)}/cancel`, {
       method: 'PUT',
@@ -333,6 +343,9 @@ export const receiptsService = {
       yearName: string;
       school: Record<string, unknown>;
       allocations: Array<{ invoiceId: string; label: string; amount: number }>;
+      remainingBalance?: number;
+      cancelled?: boolean;
+      cancelReason?: string;
     }>(`/finance/receipts/${encodeURIComponent(paymentId)}`),
 };
 
@@ -362,6 +375,7 @@ export const remindersService = {
 export const installmentsService = {
   list: (filters: FinanceQuery = {}) =>
     apiRequest<{
+      rows: InstallmentRowModel[];
       plans: InstallmentPlanRow[];
       studentCount: number;
       planIds: string[];
@@ -384,6 +398,37 @@ export const installmentsService = {
       method: 'PUT',
       body: JSON.stringify({ reason }),
     }),
+  schedule: (
+    studentId: string,
+    input: {
+      academicYearId?: string;
+      label?: string;
+      note?: string;
+      installments: Array<{ amount: number; dueDate: string; label?: string }>;
+    },
+  ) =>
+    apiMutate<{ plan: InstallmentPlan; rows: InstallmentRowModel[]; impact: PaymentImpact }>(
+      `/finance/students/${encodeURIComponent(studentId)}/schedule`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  revise: (
+    planId: string,
+    input: {
+      reason: string;
+      label?: string;
+      note?: string;
+      installments: Array<{ amount: number; dueDate: string; label?: string }>;
+    },
+  ) =>
+    apiMutate<{ plan: InstallmentPlan; rows: InstallmentRowModel[] }>(
+      `/finance/installments/${encodeURIComponent(planId)}/revise`,
+      { method: 'PUT', body: JSON.stringify(input) },
+    ),
+  defer: (installmentId: string, input: { dueDate: string; reason: string }) =>
+    apiMutate<InstallmentRowModel>(
+      `/finance/installments/${encodeURIComponent(installmentId)}/defer`,
+      { method: 'PUT', body: JSON.stringify(input) },
+    ),
 };
 
 // ---------------------------------------------------------------------------
@@ -446,6 +491,156 @@ export const expensesService = {
 export async function cashSummary(academicYearId?: string): Promise<CashSummary> {
   return apiRequest<CashSummary>(`/finance/cash-summary${queryString({ academicYearId })}`);
 }
+
+// ---------------------------------------------------------------------------
+// Politiques de paiement, inscription, familles et rapports détaillés
+// ---------------------------------------------------------------------------
+
+export interface PaymentPolicyList {
+  policies: PaymentPolicy[];
+  resolved: PaymentPolicy | null;
+}
+
+export const paymentPoliciesService = {
+  list: (params: { academicYearId?: string; classId?: string; levelId?: string } = {}) =>
+    apiRequest<PaymentPolicyList>(`/finance/payment-policies${query(params)}`),
+  save: (input: Partial<PaymentPolicy> & { academicYearId: string }) =>
+    apiMutate<PaymentPolicy>('/finance/payment-policies', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  remove: async (id: string) => {
+    await apiMutate<void>(`/finance/payment-policies/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+};
+
+export interface EnrollmentPreview {
+  classId: string;
+  academicYearId: string;
+  items: Array<{
+    feeStructureId: string | null;
+    categoryId: string;
+    categoryName: string;
+    label: string;
+    periodicity: string;
+    periods: number;
+    gross: number;
+    discount: number;
+    net: number;
+  }>;
+  totals: { gross: number; discount: number; net: number };
+  policy: PaymentPolicy | null;
+  minInitialAmount: number;
+  existingDiscounts: Discount[];
+}
+
+export const enrollmentPreviewService = {
+  get: (params: { classId: string; academicYearId?: string; studentId?: string }) =>
+    apiRequest<EnrollmentPreview>(`/finance/enrollment-preview${query(params)}`),
+};
+
+export interface InstallmentRowModel {
+  id: string;
+  planId: string;
+  planLabel: string;
+  studentId: string;
+  studentName: string;
+  matricule: string;
+  classId: string | null;
+  className: string;
+  academicYearId: string;
+  number: number;
+  label: string;
+  amount: number;
+  dueDate: string;
+  originalDueDate?: string;
+  invoiceId: string;
+  paid: number;
+  balance: number;
+  status: InstallmentStatus;
+  deferredAt?: string;
+  deferredBy?: string;
+  deferReason?: string;
+}
+
+export interface FamilyChildAccount {
+  student: Student;
+  className: string;
+  account: StudentAccount;
+}
+
+export interface FamilyAccount {
+  key: string;
+  parentName: string;
+  parentPhone: string;
+  parentEmail: string;
+  children: FamilyChildAccount[];
+  totals: { invoiced: number; discounts: number; paid: number; balance: number; overdue: number };
+}
+
+export const familiesService = {
+  list: (academicYearId?: string) =>
+    apiRequest<FamilyAccount[]>(`/finance/families${queryString({ academicYearId })}`),
+  account: (params: { studentId?: string; key?: string; academicYearId?: string }) =>
+    apiRequest<FamilyAccount>(`/finance/families/account${queryString(params)}`),
+  pay: (input: {
+    familyKey?: string;
+    studentIds?: string[];
+    allocations?: Array<{ studentId: string; invoiceId: string; amount: number }>;
+    amount?: number;
+    method: PaymentMethod;
+    methodLabel?: string;
+    date?: string;
+    note?: string;
+    payerName?: string;
+    transactionRef?: string;
+    idempotencyKey?: string;
+    overpaymentReason?: string;
+  }) =>
+    apiMutate<{
+      operationId: string;
+      payments: Payment[];
+      summary: Array<{ studentId: string; studentName: string; amount: number; newBalance: number }>;
+    }>('/finance/payments/family', { method: 'POST', body: JSON.stringify(input) }),
+};
+
+export interface PaymentImpact {
+  amountReceived: number;
+  totalPaid: number;
+  newBalance: number;
+  settledInstallments: Array<{ id: string; label: string; amount: number }>;
+  partialInstallments: Array<{ id: string; label: string; amount: number; balance: number }>;
+  remainingInstallments: Array<{ id: string; label: string; amount: number; balance: number }>;
+}
+
+export interface DetailedFinanceReport {
+  generatedAt: string;
+  scope: { academicYearId: string | null; from?: string; to?: string; classId?: string; levelId?: string };
+  totals: { invoiced: number; discounts: number; collected: number; outstanding: number; overdue: number };
+  byStudent: Array<{
+    studentId: string;
+    studentName: string;
+    matricule: string;
+    className: string;
+    invoiced: number;
+    discounts: number;
+    paid: number;
+    balance: number;
+    overdue: number;
+  }>;
+  byClass: Array<{ className: string; invoiced: number; paid: number; balance: number; recoveryRate: number }>;
+  byMethod: Array<{ name: string; count: number; amount: number }>;
+  byCategory: Array<{ name: string; invoiced: number; paid: number; balance: number }>;
+  paidInstallments: InstallmentRowModel[];
+  unpaidInstallments: InstallmentRowModel[];
+  overdueInstallments: InstallmentRowModel[];
+  families: FamilyAccount[];
+}
+
+export const detailedReportsService = {
+  get: (params: FinanceQuery = {}) =>
+    apiRequest<DetailedFinanceReport>(`/finance/reports/detailed${query(params)}`),
+};
 
 /** Compatibilité : ancien type de ligne utilisé par la fiche élève. */
 export type InvoiceRow = InvoiceRowModel;

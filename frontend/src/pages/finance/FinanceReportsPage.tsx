@@ -22,8 +22,10 @@ import { useDataVersion } from '@/hooks/useDataVersion';
 import { useToast } from '@/hooks/useToast';
 import { academicsService } from '@/services/academics.service';
 import {
+  detailedReportsService,
   feeCategoriesService,
   financeOverviewService,
+  type DetailedFinanceReport,
   type FinanceOverview,
 } from '@/services/finance.service';
 import { INVOICE_STATUS_LABELS, INVOICE_STATUS_TONES, PAYMENT_METHOD_LABELS } from '@/config/labels';
@@ -39,6 +41,7 @@ export function FinanceReportsPage() {
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [categories, setCategories] = useState<FeeCategory[]>([]);
   const [report, setReport] = useState<FinanceOverview | null>(null);
+  const [detailed, setDetailed] = useState<DetailedFinanceReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState({
     academicYearId: '',
@@ -98,6 +101,26 @@ export function FinanceReportsPage() {
       active = false;
     };
   }, [filters, version]);
+
+  useEffect(() => {
+    let active = true;
+    detailedReportsService
+      .get({
+        academicYearId: filters.academicYearId || undefined,
+        levelId: filters.levelId || undefined,
+        classId: filters.classId || undefined,
+        categoryId: filters.categoryId || undefined,
+      })
+      .then((data) => {
+        if (active) setDetailed(data);
+      })
+      .catch(() => {
+        if (active) setDetailed(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [filters.academicYearId, filters.levelId, filters.classId, filters.categoryId, version]);
 
   const periodLabel = useMemo(() => {
     if (report?.scope.month) {
@@ -340,6 +363,161 @@ export function FinanceReportsPage() {
               rowKey={(row) => row.name}
               compact
               emptyTitle="Aucune dépense"
+            />
+          </CardBody>
+        </Card>
+      </div>
+
+      <div className="mt-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-navy-900">Rapports détaillés</h2>
+            <p className="text-2xs text-slate-500">
+              Montants facturés distingués des montants réellement encaissés · échéances réglées, impayées et en retard.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<Download size={14} />}
+            disabled={!detailed}
+            onClick={() => {
+              if (!detailed) return;
+              exportToExcel(
+                detailed.byStudent.map((row) => ({
+                  Élève: row.studentName,
+                  Matricule: row.matricule,
+                  Classe: row.className,
+                  Facturé: row.invoiced,
+                  Réductions: row.discounts,
+                  Encaissé: row.paid,
+                  Solde: row.balance,
+                  'Dont en retard': row.overdue,
+                })),
+                'situation-financiere-eleves',
+                'Élèves',
+              );
+              toast.success('Export Excel détaillé généré (une feuille par élève et situation).');
+            }}
+          >
+            Exporter les situations (Excel)
+          </Button>
+        </div>
+
+        <div className="grid gap-4 xl:grid-cols-2">
+          <Card>
+            <CardHeader
+              title={`Situation par élève (${detailed?.byStudent.length ?? 0})`}
+              subtitle="Facturé, réductions, encaissé, solde et retard par élève"
+            />
+            <CardBody className="p-0">
+              <DataTable
+                columns={[
+                  {
+                    key: 'student',
+                    header: 'Élève',
+                    render: (row) => (
+                      <div>
+                        <p className="text-xs font-medium text-slate-800">{row.studentName}</p>
+                        <p className="text-[10px] text-slate-400">{row.matricule} · {row.className}</p>
+                      </div>
+                    ),
+                  },
+                  { key: 'invoiced', header: 'Facturé', align: 'right', render: (row) => formatCurrency(row.invoiced) },
+                  { key: 'paid', header: 'Encaissé', align: 'right', render: (row) => formatCurrency(row.paid) },
+                  { key: 'balance', header: 'Solde', align: 'right', render: (row) => formatCurrency(row.balance) },
+                  {
+                    key: 'overdue',
+                    header: 'Retard',
+                    align: 'right',
+                    render: (row) =>
+                      row.overdue > 0 ? <span className="text-xs font-semibold text-rose-600">{formatCurrency(row.overdue)}</span> : <span className="text-xs text-slate-400">—</span>,
+                  },
+                ]}
+                data={detailed?.byStudent ?? []}
+                rowKey={(row) => row.studentId}
+                compact
+                emptyTitle="Aucune situation"
+              />
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title={`Situation des familles (${detailed?.families.length ?? 0})`}
+              subtitle="Regroupement par responsable : soldes individuels non mélangés"
+            />
+            <CardBody className="p-0">
+              <DataTable
+                columns={[
+                  {
+                    key: 'family',
+                    header: 'Responsable',
+                    render: (row) => (
+                      <div>
+                        <p className="text-xs font-medium text-slate-800">{row.parentName}</p>
+                        <p className="text-[10px] text-slate-400">
+                          {row.children.length} enfant(s) · {row.parentPhone || '—'}
+                        </p>
+                      </div>
+                    ),
+                  },
+                  { key: 'invoiced', header: 'Facturé', align: 'right', render: (row) => formatCurrency(row.totals.invoiced) },
+                  { key: 'paid', header: 'Encaissé', align: 'right', render: (row) => formatCurrency(row.totals.paid) },
+                  { key: 'balance', header: 'Solde', align: 'right', render: (row) => formatCurrency(row.totals.balance) },
+                ]}
+                data={detailed?.families ?? []}
+                rowKey={(row) => row.key}
+                compact
+                emptyTitle="Aucune famille"
+              />
+            </CardBody>
+          </Card>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Card>
+            <CardBody>
+              <p className="text-2xs font-semibold uppercase tracking-wide text-slate-400">Échéances réglées</p>
+              <p className="mt-1 text-lg font-semibold text-emerald-600">{detailed?.paidInstallments.length ?? 0}</p>
+              <p className="text-[11px] text-slate-500">
+                {formatCurrency((detailed?.paidInstallments ?? []).reduce((sum, item) => sum + item.amount, 0))}
+              </p>
+            </CardBody>
+          </Card>
+          <Card>
+            <CardBody>
+              <p className="text-2xs font-semibold uppercase tracking-wide text-slate-400">Échéances impayées</p>
+              <p className="mt-1 text-lg font-semibold text-amber-600">{detailed?.unpaidInstallments.length ?? 0}</p>
+              <p className="text-[11px] text-slate-500">
+                {formatCurrency((detailed?.unpaidInstallments ?? []).reduce((sum, item) => sum + item.balance, 0))}
+              </p>
+            </CardBody>
+          </Card>
+          <Card>
+            <CardBody>
+              <p className="text-2xs font-semibold uppercase tracking-wide text-slate-400">Échéances en retard</p>
+              <p className="mt-1 text-lg font-semibold text-rose-600">{detailed?.overdueInstallments.length ?? 0}</p>
+              <p className="text-[11px] text-slate-500">
+                {formatCurrency((detailed?.overdueInstallments ?? []).reduce((sum, item) => sum + item.balance, 0))}
+              </p>
+            </CardBody>
+          </Card>
+        </div>
+
+        <Card>
+          <CardHeader title="Recettes par mode de paiement" />
+          <CardBody className="p-0">
+            <DataTable
+              columns={[
+                { key: 'name', header: 'Mode' },
+                { key: 'count', header: 'Nombre', align: 'right', render: (row) => formatNumber(row.count) },
+                { key: 'amount', header: 'Montant encaissé', align: 'right', render: (row) => formatCurrency(row.amount) },
+              ]}
+              data={detailed?.byMethod ?? []}
+              rowKey={(row) => row.name}
+              compact
+              emptyTitle="Aucun encaissement"
             />
           </CardBody>
         </Card>

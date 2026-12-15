@@ -15,6 +15,7 @@ const GradesPage = lazy(() => import('@/pages/academics/GradesPage').then((modul
 const RankingsPage = lazy(() => import('@/pages/academics/RankingsPage').then((module) => ({ default: module.RankingsPage })));
 const ReportCardsPage = lazy(() => import('@/pages/academics/ReportCardsPage').then((module) => ({ default: module.ReportCardsPage })));
 const GradingSettingsPage = lazy(() => import('@/pages/academics/GradingSettingsPage').then((module) => ({ default: module.GradingSettingsPage })));
+const CoefficientsPage = lazy(() => import('@/pages/academics/CoefficientsPage').then((module) => ({ default: module.CoefficientsPage })));
 const AttendancePage = lazy(() => import('@/pages/attendance/AttendancePage').then((module) => ({ default: module.AttendancePage })));
 const TimetablePage = lazy(() => import('@/pages/timetable/TimetablePage').then((module) => ({ default: module.TimetablePage })));
 const DisciplinePage = lazy(() => import('@/pages/discipline/DisciplinePage').then((module) => ({ default: module.DisciplinePage })));
@@ -29,6 +30,8 @@ const DebtsPage = lazy(() => import('@/pages/finance/DebtsPage').then((module) =
 const ExpensesPage = lazy(() => import('@/pages/finance/ExpensesPage').then((module) => ({ default: module.ExpensesPage })));
 const CashPage = lazy(() => import('@/pages/finance/CashPage').then((module) => ({ default: module.CashPage })));
 const FinanceReportsPage = lazy(() => import('@/pages/finance/FinanceReportsPage').then((module) => ({ default: module.FinanceReportsPage })));
+const PaymentPoliciesPage = lazy(() => import('@/pages/finance/PaymentPoliciesPage').then((module) => ({ default: module.PaymentPoliciesPage })));
+const FamiliesPage = lazy(() => import('@/pages/finance/FamiliesPage').then((module) => ({ default: module.FamiliesPage })));
 const DocumentsPage = lazy(() => import('@/pages/documents/DocumentsPage').then((module) => ({ default: module.DocumentsPage })));
 const SettingsPage = lazy(() => import('@/pages/settings/SettingsPage').then((module) => ({ default: module.SettingsPage })));
 const UsersPage = lazy(() => import('@/pages/settings/UsersPage').then((module) => ({ default: module.UsersPage })));
@@ -179,6 +182,14 @@ export function App() {
             }
           />
           <Route
+            path="academics/coefficients"
+            element={
+              <RequirePermission permission="academics.view">
+                <CoefficientsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
             path="attendance"
             element={
               <RequirePermission permission="attendance.view">
@@ -287,6 +298,22 @@ export function App() {
             element={
               <RequirePermission permission="finance.view">
                 <FinanceReportsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="finance/politiques"
+            element={
+              <RequirePermission permission="finance.view">
+                <PaymentPoliciesPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="finance/familles"
+            element={
+              <RequirePermission permission="finance.view">
+                <FamiliesPage />
               </RequirePermission>
             }
           />

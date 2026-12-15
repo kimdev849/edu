@@ -11,6 +11,7 @@ import {
   revenueByMethod,
 } from '../utils/calculations';
 import { monthKey, percent, todayIso } from '../utils/format';
+import { resolveSubjectCoefficient } from '../utils/grading';
 
 export const dashboardRouter = Router();
 
@@ -152,11 +153,13 @@ dashboardRouter.get(
               (grade) => grade.studentId === student.id,
             );
             if (studentGrades.length === 0) return null;
+            const coefFor = (subject: (typeof db.subjects)[number]) =>
+              resolveSubjectCoefficient(subject, schoolClass.levelId, schoolClass.serieId ?? null, schoolClass.id);
             const totalCoef = db.subjects.reduce((sum, subject) => {
               const subjectGrades = studentGrades.filter(
                 (grade) => grade.subjectId === subject.id,
               );
-              return subjectGrades.length > 0 ? sum + subject.coefficient : sum;
+              return subjectGrades.length > 0 ? sum + coefFor(subject) : sum;
             }, 0);
             const total = db.subjects.reduce((sum, subject) => {
               const subjectGrades = studentGrades.filter(
@@ -172,7 +175,7 @@ dashboardRouter.get(
                   (s, grade) => s + (grade.type === 'composition' ? 2 : 1),
                   0,
                 );
-              return sum + value * subject.coefficient;
+              return sum + value * coefFor(subject);
             }, 0);
             return {
               id: student.id,

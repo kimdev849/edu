@@ -44,15 +44,16 @@ export interface NavGroup {
 }
 
 /**
- * Navigation principale.
- * Les chemins restent ceux de l’application : aucune route métier n’est remplacée.
+ * Navigation principale, regroupée par métier pour que chaque utilisateur
+ * trouve immédiatement sa rubrique. Les chemins restent ceux de l’application :
+ * aucune route métier n’est remplacée.
  */
 export const NAV_GROUPS: NavGroup[] = [
   {
-    title: 'Accueil',
+    title: 'Tableau de bord',
     items: [
       {
-        label: 'Tableau de bord',
+        label: 'Vue d’ensemble',
         path: '/',
         icon: LayoutDashboard,
         permission: 'dashboard.view',
@@ -61,7 +62,7 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    title: 'Scolarité',
+    title: 'Élèves',
     items: [
       {
         label: 'Élèves',
@@ -69,12 +70,22 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Users,
         permission: 'students.view',
       },
+    ],
+  },
+  {
+    title: 'Personnel',
+    items: [
       {
         label: 'Personnel',
         path: '/staff',
         icon: UserCog,
         permission: 'staff.view',
       },
+    ],
+  },
+  {
+    title: 'Vie académique',
+    items: [
       {
         label: 'Structure académique',
         path: '/academics',
@@ -100,51 +111,12 @@ export const NAV_GROUPS: NavGroup[] = [
             permission: 'academics.view',
           },
           {
-            label: 'Années & trimestres',
+            label: 'Années & périodes',
             path: '/academics?tab=years',
             icon: CalendarRange,
             permission: 'academics.view',
           },
         ],
-      },
-      {
-        label: 'Notes & bulletins',
-        path: '/academics/grades',
-        icon: ClipboardCheck,
-        permission: 'academics.view',
-        children: [
-          {
-            label: 'Saisie des notes',
-            path: '/academics/grades',
-            icon: ClipboardCheck,
-            permission: 'grades.manage',
-            end: true,
-          },
-          {
-            label: 'Classements',
-            path: '/academics/rankings',
-            icon: Award,
-            permission: 'academics.view',
-          },
-          {
-            label: 'Bulletins scolaires',
-            path: '/academics/report-cards',
-            icon: FileText,
-            permission: 'academics.view',
-          },
-          {
-            label: 'Règles pédagogiques',
-            path: '/academics/rules',
-            icon: SlidersHorizontal,
-            permission: 'academics.manage',
-          },
-        ],
-      },
-      {
-        label: 'Présences',
-        path: '/attendance',
-        icon: Clock,
-        permission: 'attendance.view',
       },
       {
         label: 'Emploi du temps',
@@ -161,7 +133,64 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    title: 'Finances',
+    title: 'Notes',
+    items: [
+      {
+        label: 'Saisie des notes',
+        path: '/academics/grades',
+        icon: ClipboardCheck,
+        permission: 'grades.manage',
+        end: true,
+      },
+      {
+        label: 'Règles pédagogiques',
+        path: '/academics/rules',
+        icon: SlidersHorizontal,
+        permission: 'academics.manage',
+      },
+      {
+        label: 'Coefficients par classe',
+        path: '/academics/coefficients',
+        icon: Layers,
+        permission: 'academics.view',
+      },
+    ],
+  },
+  {
+    title: 'Bulletins',
+    items: [
+      {
+        label: 'Bulletins scolaires',
+        path: '/academics/report-cards',
+        icon: FileText,
+        permission: 'academics.view',
+      },
+    ],
+  },
+  {
+    title: 'Classements',
+    items: [
+      {
+        label: 'Classements',
+        path: '/academics/rankings',
+        icon: Award,
+        permission: 'academics.view',
+      },
+    ],
+  },
+  {
+    title: 'Présences',
+    items: [
+      {
+        label: 'Présences',
+        path: '/attendance',
+        icon: Clock,
+        permission: 'attendance.view',
+      },
+    ],
+  },
+  {
+    title: 'Finance',
     items: [
       {
         label: 'Tableau de bord financier',
@@ -186,6 +215,18 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'Impayés à recouvrer',
         path: '/finance/dettes',
         icon: AlertTriangle,
+        permission: 'finance.view',
+      },
+      {
+        label: 'Comptes familiaux',
+        path: '/finance/familles',
+        icon: Users,
+        permission: 'finance.view',
+      },
+      {
+        label: 'Politique de paiement',
+        path: '/finance/politiques',
+        icon: SlidersHorizontal,
         permission: 'finance.view',
       },
       {
@@ -252,7 +293,7 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    title: 'Administration',
+    title: 'Paramètres',
     items: [
       {
         label: 'Paramètres',

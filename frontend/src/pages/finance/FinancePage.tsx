@@ -37,6 +37,7 @@ import { StatCard } from '@/components/ui/StatCard';
 import { Badge } from '@/components/ui/Badge';
 import { Select } from '@/components/ui/Input';
 import { DataTable, type Column } from '@/components/ui/DataTable';
+import { Modal } from '@/components/ui/Modal';
 import { useAuth } from '@/hooks/useAuth';
 import { useDataVersion } from '@/hooks/useDataVersion';
 import { useToast } from '@/hooks/useToast';
@@ -79,6 +80,7 @@ export function FinancePage() {
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [generateOpen, setGenerateOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -152,17 +154,21 @@ export function FinancePage() {
     },
   ];
 
+  const generateYearId = filters.academicYearId && filters.academicYearId !== 'all' ? filters.academicYearId : '';
+  const generateYear = years.find((year) => year.id === generateYearId) ?? null;
+
   const handleGenerate = async () => {
-    if (!filters.academicYearId) {
-      toast.error('Sélectionnez une année scolaire.');
+    if (!generateYearId) {
+      toast.error('Sélectionnez une année scolaire précise (pas « Toutes les années »).');
       return;
     }
     setGenerating(true);
     try {
-      const result = await feesService.generateInvoices(filters.academicYearId);
+      const result = await feesService.generateInvoices(generateYearId);
       toast.success(
-        `${result.invoices} facture(s) générée(s) pour ${formatNumber(result.students)} élève(s).`,
+        `${result.invoices} facture(s) générée(s) pour ${formatNumber(result.students)} élève(s). Les factures déjà existantes ne sont pas dupliquées.`,
       );
+      setGenerateOpen(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Génération impossible.');
     } finally {
@@ -177,7 +183,7 @@ export function FinancePage() {
         subtitle="Facturation, encaissements, recouvrement et trésorerie de l’établissement."
         actions={
           <>
-            <Button variant="secondary" icon={<RefreshCw size={15} />} loading={generating} onClick={() => void handleGenerate()} disabled={!canManage}>
+            <Button variant="secondary" icon={<RefreshCw size={15} />} onClick={() => setGenerateOpen(true)} disabled={!canManage}>
               Générer la facturation
             </Button>
             <Button variant="secondary" icon={<FileText size={15} />} onClick={() => setInvoiceOpen(true)} disabled={!canManage}>
@@ -367,6 +373,24 @@ export function FinancePage() {
           icon={<Wallet size={15} />}
           tone="emerald"
         />
+        <StatCard
+          label="Factures en retard"
+          value={formatNumber(
+            overview?.statusSplit.find((row) => row.status === 'retard')?.count ?? 0,
+          )}
+          hint={formatCurrency(
+            overview?.statusSplit.find((row) => row.status === 'retard')?.balance ?? 0,
+          )}
+          icon={<AlertTriangle size={15} />}
+          tone="rose"
+        />
+        <StatCard
+          label="Taux de recouvrement"
+          value={overview ? `${overview.totals.recoveryRate} %` : '—'}
+          hint="Encaissé / facturé"
+          icon={<TrendingUp size={15} />}
+          tone="teal"
+        />
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -414,6 +438,92 @@ export function FinancePage() {
                   <Tooltip formatter={(value) => formatCurrency(Number(value))} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
                 </PieChart>
+              </ResponsiveContainer>
+            )}
+          </CardBody>
+        </Card>
+      </div>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+        <Card>
+          <CardHeader title="Recettes par catégorie" subtitle="Montants encaissés sur la période" />
+          <CardBody className="h-64">
+            {(overview?.byCategory ?? []).filter((row) => row.paid > 0).length === 0 ? (
+              <p className="pt-16 text-center text-xs text-slate-500">Aucun encaissement sur la période.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={(overview?.byCategory ?? [])
+                      .filter((row) => row.paid > 0)
+                      .map((row) => ({ name: row.name, value: row.paid }))}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={44}
+                    outerRadius={74}
+                    paddingAngle={2}
+                  >
+                    {(overview?.byCategory ?? [])
+                      .filter((row) => row.paid > 0)
+                      .map((row, index) => (
+                        <Cell key={row.id} fill={COLORS[index % COLORS.length]} />
+                      ))}
+                  </Pie>
+                  <Tooltip formatter={(value) => formatCurrency(Number(value))} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardHeader title="Dépenses par catégorie" subtitle="Sorties enregistrées sur la période" />
+          <CardBody className="h-64">
+            {(overview?.expensesByCategory ?? []).length === 0 ? (
+              <p className="pt-16 text-center text-xs text-slate-500">Aucune dépense sur la période.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={overview?.expensesByCategory ?? []}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={44}
+                    outerRadius={74}
+                    paddingAngle={2}
+                  >
+                    {(overview?.expensesByCategory ?? []).map((entry, index) => (
+                      <Cell key={entry.name} fill={COLORS[(index + 2) % COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(value) => formatCurrency(Number(value))} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardHeader title="Répartition des impayés par classe" subtitle="Solde restant à recouvrer" />
+          <CardBody className="h-64">
+            {(overview?.byClass ?? []).filter((row) => row.balance > 0).length === 0 ? (
+              <p className="pt-16 text-center text-xs text-slate-500">Aucun impayé sur la période.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={(overview?.byClass ?? [])
+                    .filter((row) => row.balance > 0)
+                    .slice(0, 8)}
+                  margin={{ top: 4, right: 8, left: -12, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                  <YAxis tickFormatter={(value) => formatCompactCurrency(Number(value))} tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                  <Tooltip formatter={(value) => formatCurrency(Number(value))} />
+                  <Bar dataKey="balance" name="Impayés" fill="#c69b57" radius={[3, 3, 0, 0]} />
+                </BarChart>
               </ResponsiveContainer>
             )}
           </CardBody>
@@ -564,6 +674,44 @@ export function FinancePage() {
         </Card>
       </div>
 
+      <Modal
+        open={generateOpen}
+        onClose={() => setGenerateOpen(false)}
+        title="Générer la facturation de l’année"
+        description={generateYear ? `Année scolaire ${generateYear.name}` : 'Sélectionnez une année scolaire précise dans les filtres.'}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setGenerateOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              icon={<RefreshCw size={15} />}
+              loading={generating}
+              disabled={!generateYearId}
+              onClick={() => void handleGenerate()}
+            >
+              Générer la facturation
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-lg border border-line bg-white p-3">
+              <p className="text-2xs uppercase tracking-wide text-slate-400">Élèves facturables</p>
+              <p className="mt-1 text-xl font-semibold text-navy-900">{formatNumber(overview?.totals.studentCount ?? 0)}</p>
+            </div>
+            <div className="rounded-lg border border-line bg-white p-3">
+              <p className="text-2xs uppercase tracking-wide text-slate-400">Factures existantes</p>
+              <p className="mt-1 text-xl font-semibold text-navy-900">{formatNumber(overview?.totals.invoiceCount ?? 0)}</p>
+            </div>
+          </div>
+          <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+            La génération crée les factures manquantes à partir des tarifs définis pour l’année. Les factures déjà
+            générées ne sont jamais dupliquées.
+          </div>
+        </div>
+      </Modal>
       <PaymentModal open={paymentOpen} onClose={() => setPaymentOpen(false)} onSaved={() => undefined} />
       <InvoiceModal open={invoiceOpen} onClose={() => setInvoiceOpen(false)} onSaved={() => undefined} academicYearId={filters.academicYearId === 'all' ? undefined : filters.academicYearId} />
     </>

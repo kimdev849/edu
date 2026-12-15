@@ -5,7 +5,7 @@ import { currentUser, requireAuth, requirePermission } from '../middleware/auth'
 import { asyncHandler, assert, notFound } from '../middleware/http';
 import { logActivity } from '../services/activity';
 import { isFutureDate, isIsoDate, nextMatricule, normalize, todayIso, uid } from '../utils/format';
-import { buildStudentAccount, enrollStudentFinances } from '../utils/finance';
+import { applyEnrollmentFinances, buildStudentAccount, enrollStudentFinances, runTransaction, type EnrollmentFinanceOptions } from '../utils/finance';
 
 export const studentsRouter = Router();
 
@@ -139,47 +139,68 @@ studentsRouter.post(
   '/',
   requirePermission('students.manage'),
   asyncHandler(async (req, res) => {
-    const input = (req.body ?? {}) as Partial<Student>;
+    const input = (req.body ?? {}) as Partial<Student> & {
+      enrollment?: EnrollmentFinanceOptions & { academicYearId?: string };
+    };
+    const { enrollment, ...studentInput } = input;
     assert(
-      typeof input.firstName === 'string' && input.firstName.trim(),
+      typeof studentInput.firstName === 'string' && studentInput.firstName.trim(),
       400,
       'Le prénom est obligatoire.',
     );
-    assert(typeof input.lastName === 'string' && input.lastName.trim(), 400, 'Le nom est obligatoire.');
-    assert(input.gender === 'M' || input.gender === 'F', 400, 'Le sexe doit être « M » ou « F ».');
+    assert(typeof studentInput.lastName === 'string' && studentInput.lastName.trim(), 400, 'Le nom est obligatoire.');
+    assert(studentInput.gender === 'M' || studentInput.gender === 'F', 400, 'Le sexe doit être « M » ou « F ».');
     assert(
-      isIsoDate(input.birthDate),
+      isIsoDate(studentInput.birthDate),
       400,
       'La date de naissance est obligatoire au format AAAA-MM-JJ.',
     );
-    assert(!isFutureDate(input.birthDate), 400, 'La date de naissance ne peut pas être dans le futur.');
+    assert(!isFutureDate(studentInput.birthDate), 400, 'La date de naissance ne peut pas être dans le futur.');
 
     const db = getDb();
-    const student: Student = {
-      ...defaultStudentFields(),
-      ...input,
-      id: uid('std'),
-      matricule: nextMatricule('ELV', db.students.map((item) => item.matricule)),
-      firstName: input.firstName,
-      lastName: input.lastName,
-      gender: input.gender,
-      history: [],
-      createdAt: new Date().toISOString(),
-    };
-
-    db.students.unshift(student);
-    const activeYear = db.academicYears.find((year) => year.isActive) ?? db.academicYears[0];
-    const finances = activeYear
-      ? enrollStudentFinances(db, student, activeYear.id, currentUser(res).name)
-      : { fees: 0, invoices: 0 };
-    logActivity(db, {
-      type: 'student',
-      title: 'Nouvelle inscription',
-      description: `${student.firstName} ${student.lastName} (${student.matricule}) a été inscrit(e) — ${finances.invoices} facture(s) générée(s)`,
-      actor: currentUser(res).name,
+    const result = runTransaction(db, (draft) => {
+      const student: Student = {
+        ...defaultStudentFields(),
+        ...studentInput,
+        id: uid('std'),
+        matricule: nextMatricule('ELV', draft.students.map((item) => item.matricule)),
+        firstName: studentInput.firstName as string,
+        lastName: studentInput.lastName as string,
+        gender: studentInput.gender as Gender,
+        history: [],
+        createdAt: new Date().toISOString(),
+      };
+      draft.students.unshift(student);
+      const activeYear = draft.academicYears.find((year) => year.isActive) ?? draft.academicYears[0];
+      const requestedYear = enrollment?.academicYearId;
+      const year = requestedYear
+        ? draft.academicYears.find((item) => item.id === requestedYear)
+        : activeYear;
+      assert(!requestedYear || year, 404, 'Année scolaire introuvable.');
+      let finances = { fees: 0, invoices: 0, discounts: [] as unknown[], payment: null as unknown, plan: null as unknown };
+      if (year) {
+        const options: EnrollmentFinanceOptions = {
+          initialPayment: enrollment?.initialPayment,
+          discounts: enrollment?.discounts,
+          plan: enrollment?.plan,
+          overridePolicyReason: enrollment?.overridePolicyReason,
+        };
+        finances = applyEnrollmentFinances(draft, student, year.id, currentUser(res).name, options);
+      }
+      logActivity(draft, {
+        type: 'student',
+        title: 'Nouvelle inscription',
+        description: `${student.firstName} ${student.lastName} (${student.matricule}) a été inscrit(e) — ${finances.invoices} facture(s) générée(s)`,
+        actor: currentUser(res).name,
+      });
+      return { student, finances };
     });
     await saveDb(db);
-    res.status(201).json({ ...student, generatedInvoices: finances.invoices });
+    res.status(201).json({
+      ...result.student,
+      generatedInvoices: result.finances.invoices,
+      enrollment: result.finances,
+    });
   }),
 );
 

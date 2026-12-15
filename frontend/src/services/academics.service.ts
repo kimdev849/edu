@@ -1,5 +1,6 @@
 import type {
   AcademicYear,
+  CoefficientHistoryEntry,
   EvaluationType,
   Grade,
   GradeExemption,
@@ -238,4 +239,42 @@ export const academicsService = {
       method: 'POST',
       body: JSON.stringify({ termId }),
     }),
+
+  generateReportCards: (input: { classId: string; termId: string; studentIds?: string[] }) =>
+    apiMutate<{ created: number; skipped: number; snapshots: ReportCardSnapshot[] }>(
+      '/academics/report-cards/generate',
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+
+  reopenSnapshot: (snapshotId: string, reason: string) =>
+    apiMutate<ReportCardSnapshot>(
+      `/academics/report-card-snapshots/${encodeURIComponent(snapshotId)}/reopen`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+    ),
+
+  coefficientHistory: (subjectId?: string) =>
+    apiRequest<CoefficientHistoryEntry[]>(
+      `/academics/coefficients/history${queryString({ subjectId, limit: 200 })}`,
+    ),
+
+  saveClassCoefficients: (
+    classId: string,
+    entries: Array<{ subjectId: string; coefficient: number | null }>,
+    reason?: string,
+  ) =>
+    apiMutate<{ classId: string; updated: number; subjects: Subject[] }>(
+      `/academics/coefficients/class/${encodeURIComponent(classId)}`,
+      { method: 'PUT', body: JSON.stringify({ entries, reason }) },
+    ),
+
+  copyCoefficients: (input: {
+    fromClassId: string;
+    toClassIds?: string[];
+    toLevelId?: string;
+    reason?: string;
+  }) =>
+    apiMutate<{ fromClassId: string; toClassIds: string[]; subjectsUpdated: number }>(
+      '/academics/coefficients/copy',
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
 };
