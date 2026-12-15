@@ -5,11 +5,17 @@ import { Pool } from 'pg';
 import type {
   Database,
   Establishment,
+  GradingSettings,
   SchoolSettings,
   UserAccount,
 } from '../types';
 import { currentRequestContext } from '../context';
-import { createDefaultAcademicSetup } from './defaults';
+import {
+  createDefaultAcademicSetup,
+  createDefaultEvaluationTypes,
+  createDefaultGradingSettings,
+  missingPrimaryMonthlyTerms,
+} from './defaults';
 import { migrateFinanceData } from '../utils/finance';
 import { createDefaultSettings, createSuperAdmin, seedDatabase } from './seed';
 import { migratePasswordHashes } from '../utils/password';
@@ -41,7 +47,12 @@ function emptySchoolData(): SchoolData {
     terms: [],
     levels: [],
     classes: [],
+    series: [],
     subjects: [],
+    evaluationTypes: [],
+    gradeExemptions: [],
+    gradingSettings: createDefaultGradingSettings(),
+    reportCardSnapshots: [],
     students: [],
     staff: [],
     grades: [],
@@ -68,7 +79,11 @@ const SCHOOL_DATA_KEYS: Array<keyof SchoolData> = [
   'terms',
   'levels',
   'classes',
+  'series',
   'subjects',
+  'evaluationTypes',
+  'gradeExemptions',
+  'reportCardSnapshots',
   'students',
   'staff',
   'grades',
@@ -89,15 +104,41 @@ const SCHOOL_DATA_KEYS: Array<keyof SchoolData> = [
   'activities',
 ];
 
+function mergeGradingSettings(value: unknown): GradingSettings {
+  const defaults = createDefaultGradingSettings();
+  if (!value || typeof value !== 'object') return defaults;
+  const source = value as Partial<GradingSettings>;
+  const merged: GradingSettings = {
+    showRanking: typeof source.showRanking === 'boolean' ? source.showRanking : defaults.showRanking,
+    showClassAverage: typeof source.showClassAverage === 'boolean' ? source.showClassAverage : defaults.showClassAverage,
+    maxScore: Number(source.maxScore) > 0 ? Number(source.maxScore) : defaults.maxScore,
+    passThreshold: Number.isFinite(Number(source.passThreshold)) ? Number(source.passThreshold) : defaults.passThreshold,
+    yearlyRule: source.yearlyRule === 'moyenne_generale' ? 'moyenne_generale' : 'moyenne_des_periodes',
+    appreciations: Array.isArray(source.appreciations) && source.appreciations.length > 0
+      ? source.appreciations
+      : defaults.appreciations,
+  };
+  return merged;
+}
+
 function normalizeSchoolData(value: unknown): SchoolData {
   const data = emptySchoolData();
-  if (!value || typeof value !== 'object') return data;
+  if (!value || typeof value !== 'object') {
+    data.evaluationTypes = createDefaultEvaluationTypes();
+    return data;
+  }
   const source = value as Partial<Record<keyof SchoolData, unknown>>;
   for (const key of SCHOOL_DATA_KEYS) {
     if (Array.isArray(source[key])) {
       (data[key] as unknown[]) = source[key] as unknown[];
     }
   }
+  // Un établissement existant sans types d'évaluation configurés reçoit les
+  // types par défaut ; une liste volontairement vide reste vide.
+  if (!Array.isArray(source.evaluationTypes)) {
+    data.evaluationTypes = createDefaultEvaluationTypes();
+  }
+  data.gradingSettings = mergeGradingSettings(source.gradingSettings);
   migrateFinanceData(data);
   return data;
 }
@@ -117,6 +158,7 @@ function extractSchoolData(db: Database): SchoolData {
   for (const key of SCHOOL_DATA_KEYS) {
     (data[key] as unknown[]) = db[key] as unknown[];
   }
+  data.gradingSettings = db.gradingSettings ?? createDefaultGradingSettings();
   return data;
 }
 
@@ -567,9 +609,27 @@ function applyDefaultAcademicSetup(platform: PlatformState): number {
       data.levels.length === 0 &&
       data.subjects.length === 0 &&
       data.classes.length === 0;
-    if (!isEmpty) continue;
-    platform.schoolData.set(establishment.id, { ...data, ...createDefaultAcademicSetup() });
-    seeded += 1;
+    if (isEmpty) {
+      const setup = createDefaultAcademicSetup();
+      platform.schoolData.set(establishment.id, {
+        ...data,
+        ...setup,
+        evaluationTypes: data.evaluationTypes.length > 0 ? data.evaluationTypes : createDefaultEvaluationTypes(),
+      });
+      seeded += 1;
+      continue;
+    }
+    // Migration non destructive : ajoute les périodes mensuelles du primaire
+    // aux années qui n'en ont pas encore, sans toucher aux trimestres ni aux notes.
+    const added = data.academicYears.flatMap((year) => missingPrimaryMonthlyTerms(year, data.terms));
+    if (added.length > 0) {
+      platform.schoolData.set(establishment.id, {
+        ...data,
+        terms: [...data.terms, ...added],
+        evaluationTypes: data.evaluationTypes.length > 0 ? data.evaluationTypes : createDefaultEvaluationTypes(),
+      });
+      seeded += 1;
+    }
   }
   return seeded;
 }
@@ -794,6 +854,7 @@ export function savePlatformDb(db: Database): Promise<void> {
       platform.schoolData.set(establishment.id, {
         ...emptySchoolData(),
         ...createDefaultAcademicSetup(),
+        evaluationTypes: createDefaultEvaluationTypes(),
       });
     }
   }
@@ -827,6 +888,7 @@ export async function resetDb(): Promise<Database> {
   platform.schoolData.set(establishment.id, {
     ...emptySchoolData(),
     ...createDefaultAcademicSetup(),
+    evaluationTypes: createDefaultEvaluationTypes(),
   });
   establishment.settings = settings;
   await persist();

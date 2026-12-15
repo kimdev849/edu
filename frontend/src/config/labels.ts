@@ -4,7 +4,6 @@ import type {
   Cycle,
   DisciplineSeverity,
   DisciplineType,
-  GradeType,
   PaymentMethod,
   StaffRole,
   StudentStatus,
@@ -88,9 +87,17 @@ export const CYCLE_LABELS: Record<Cycle, string> = {
   lycee: 'Lycée',
 };
 
-export const GRADE_TYPE_LABELS: Record<GradeType, string> = {
+export const GRADE_TYPE_LABELS: Record<string, string> = {
   devoir: 'Devoir',
   composition: 'Composition',
+  interrogation: 'Interrogation',
+};
+
+export const PERIOD_KIND_LABELS: Record<string, string> = {
+  mois: 'Mois',
+  trimestre: 'Trimestre',
+  semestre: 'Semestre',
+  personnalise: 'Période personnalisée',
 };
 
 export const SCHOOL_DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'] as const;

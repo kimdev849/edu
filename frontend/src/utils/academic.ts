@@ -1,4 +1,4 @@
-import type { AcademicYear } from '@/types';
+import type { AcademicYear, Cycle, EvaluationType, Level, SchoolClass, Subject, Term } from '@/types';
 
 export interface SchoolYearRange {
   name: string;
@@ -40,4 +40,63 @@ export function findCurrentAcademicYear<T extends AcademicYear>(
     years.find((year) => year.isActive) ??
     years[0]
   );
+}
+
+export function cycleOfClass(levels: Level[], schoolClass: SchoolClass | undefined): Cycle {
+  return levels.find((level) => level.id === schoolClass?.levelId)?.cycle ?? 'college';
+}
+
+export function cycleLabel(cycle: Cycle): string {
+  return cycle === 'primaire' ? 'Primaire' : cycle === 'college' ? 'Collège' : 'Lycée';
+}
+
+/**
+ * Périodes proposées pour une classe : les mois au primaire lorsqu'ils
+ * existent, sinon les trimestres / semestres du cycle.
+ */
+export function periodsForClass(terms: Term[], schoolClass: SchoolClass | undefined, cycle: Cycle): Term[] {
+  if (!schoolClass) return [];
+  const yearTerms = terms
+    .filter((term) => term.academicYearId === schoolClass.academicYearId)
+    .sort((a, b) => a.order - b.order || a.startDate.localeCompare(b.startDate));
+  const applicable = yearTerms.filter((term) => !term.cycle || term.cycle === cycle);
+  if (cycle === 'primaire') {
+    const monthly = applicable.filter((term) => term.kind === 'mois');
+    if (monthly.length > 0) return monthly;
+    return applicable.filter((term) => term.kind !== 'mois');
+  }
+  return applicable.filter((term) => term.kind !== 'mois');
+}
+
+export function evaluationTypesForCycle(
+  types: EvaluationType[],
+  cycle: Cycle,
+): EvaluationType[] {
+  const active = types.filter((type) => type.active && type.cycles.includes(cycle));
+  if (active.length > 0) return active;
+  const fallback: EvaluationType[] = [
+    { id: 'composition', label: 'Composition', weight: 2, cycles: ['primaire', 'college', 'lycee'], active: true },
+    { id: 'devoir', label: 'Devoir', weight: 1, cycles: ['college', 'lycee'], active: true },
+  ];
+  return cycle === 'primaire' ? fallback.filter((type) => type.id === 'composition') : fallback;
+}
+
+/** Coefficient effectif d'une matière pour un niveau et une série. */
+export function resolveCoefficient(
+  subject: Subject,
+  levelId: string | undefined,
+  serieId: string | null | undefined,
+): number {
+  const entries = subject.coefficients ?? [];
+  if (levelId) {
+    if (serieId) {
+      const bySerie = entries.find((entry) => entry.levelId === levelId && entry.serieId === serieId);
+      if (bySerie && bySerie.coefficient > 0) return bySerie.coefficient;
+    }
+    const byLevel = entries.find(
+      (entry) => entry.levelId === levelId && (entry.serieId === null || entry.serieId === undefined),
+    );
+    if (byLevel && byLevel.coefficient > 0) return byLevel.coefficient;
+  }
+  return subject.coefficient > 0 ? subject.coefficient : 1;
 }

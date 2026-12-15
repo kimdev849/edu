@@ -14,6 +14,7 @@ const AcademicsPage = lazy(() => import('@/pages/academics/AcademicsPage').then(
 const GradesPage = lazy(() => import('@/pages/academics/GradesPage').then((module) => ({ default: module.GradesPage })));
 const RankingsPage = lazy(() => import('@/pages/academics/RankingsPage').then((module) => ({ default: module.RankingsPage })));
 const ReportCardsPage = lazy(() => import('@/pages/academics/ReportCardsPage').then((module) => ({ default: module.ReportCardsPage })));
+const GradingSettingsPage = lazy(() => import('@/pages/academics/GradingSettingsPage').then((module) => ({ default: module.GradingSettingsPage })));
 const AttendancePage = lazy(() => import('@/pages/attendance/AttendancePage').then((module) => ({ default: module.AttendancePage })));
 const TimetablePage = lazy(() => import('@/pages/timetable/TimetablePage').then((module) => ({ default: module.TimetablePage })));
 const DisciplinePage = lazy(() => import('@/pages/discipline/DisciplinePage').then((module) => ({ default: module.DisciplinePage })));
@@ -166,6 +167,14 @@ export function App() {
             element={
               <RequirePermission permission="academics.view">
                 <ReportCardsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="academics/rules"
+            element={
+              <RequirePermission permission="academics.manage">
+                <GradingSettingsPage />
               </RequirePermission>
             }
           />

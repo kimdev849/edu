@@ -28,7 +28,14 @@ export type DisciplineType = 'incident' | 'sanction' | 'observation';
 
 export type DisciplineSeverity = 'faible' | 'moyenne' | 'elevee';
 
-export type GradeType = 'devoir' | 'composition';
+/**
+ * Type d'évaluation. Les valeurs historiques « devoir » et « composition »
+ * restent valides ; l'établissement peut définir ses propres types dans
+ * `evaluationTypes`.
+ */
+export type GradeType = string;
+
+export type PeriodKind = 'mois' | 'trimestre' | 'semestre' | 'personnalise';
 
 export type PermissionKey =
   | 'dashboard.view'
@@ -71,6 +78,18 @@ export interface Term {
   startDate: string;
   endDate: string;
   order: number;
+  /** Nature de la période (mois au primaire, trimestre, semestre, personnalisée). */
+  kind?: PeriodKind;
+  /** Cycle concerné ; absent ou null = tous les cycles. */
+  cycle?: Cycle | null;
+  /** Mois concerné (AAAA-MM), renseigné pour les périodes mensuelles. */
+  month?: string;
+  /** Poids de la période dans la moyenne annuelle (1 par défaut). */
+  weight?: number;
+  /** Période clôturée : les notes ne peuvent plus être modifiées sans réouverture. */
+  closed?: boolean;
+  closedAt?: string;
+  closedBy?: string;
 }
 
 export interface Level {
@@ -89,14 +108,76 @@ export interface SchoolClass {
   room: string;
   capacity: number;
   tuitionFee: number;
+  /** Série (lycée) ou section ; facultatif. */
+  serieId?: string | null;
+}
+
+/** Série ou section d'un niveau (ex. séries A, C, D au lycée). */
+export interface Serie {
+  id: string;
+  name: string;
+  /** Niveaux du cycle où la série s'applique. */
+  levelIds: string[];
+}
+
+/** Coefficient spécifique d'une matière pour un niveau et, éventuellement, une série. */
+export interface SubjectCoefficient {
+  levelId: string;
+  serieId: string | null;
+  coefficient: number;
+}
+
+/** Type d'évaluation configurable (interrogation, devoir, composition…). */
+export interface EvaluationType {
+  id: string;
+  label: string;
+  /** Pondération relative dans la moyenne de la matière. */
+  weight: number;
+  cycles: Cycle[];
+  active: boolean;
+}
+
+/** Plusieurs notes d'un même type pour la même matière restent additionnées par pondération. */
+export interface GradeExemption {
+  id: string;
+  studentId: string;
+  subjectId: string;
+  termId: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface AppreciationBand {
+  id: string;
+  min: number;
+  label: string;
+  comment: string;
+  decision: string;
+}
+
+export interface GradingSettings {
+  /** Afficher le classement sur les bulletins et l'écran classements. */
+  showRanking: boolean;
+  /** Afficher la moyenne de la classe. */
+  showClassAverage: boolean;
+  /** Barème des notes (20 par défaut). */
+  maxScore: number;
+  /** Seuil de réussite pour la décision générale. */
+  passThreshold: number;
+  /** Règle de la moyenne annuelle. */
+  yearlyRule: 'moyenne_des_periodes' | 'moyenne_generale';
+  appreciations: AppreciationBand[];
 }
 
 export interface Subject {
   id: string;
   name: string;
   code: string;
+  /** Coefficient par défaut, utilisé lorsqu'aucun coefficient spécifique n'est défini. */
   coefficient: number;
   levelIds: string[];
+  /** Coefficients par niveau et par série (facultatif, rétrocompatible). */
+  coefficients?: SubjectCoefficient[];
 }
 
 export interface Grade {
@@ -108,6 +189,81 @@ export interface Grade {
   type: GradeType;
   score: number;
   date: string;
+}
+
+/** Bulletin archivé : conserve les règles et coefficients utilisés à sa validation. */
+export interface ReportCardSnapshot {
+  id: string;
+  studentId: string;
+  classId: string;
+  termId: string;
+  academicYearId: string | null;
+  createdAt: string;
+  createdBy: string;
+  reason: 'cloture' | 'validation';
+  data: ReportCardData;
+}
+
+export interface ReportCardEvaluation {
+  typeId: string;
+  label: string;
+  weight: number;
+  score: number | null;
+}
+
+export interface ReportCardSubjectResult {
+  subject: Subject;
+  subjectId: string;
+  subjectName: string;
+  coefficient: number;
+  /** null si aucune note n'a été saisie ou si la matière est dispensée. */
+  average: number | null;
+  hasGrades: boolean;
+  exempted: boolean;
+  evaluations: ReportCardEvaluation[];
+  weightedTotal: number | null;
+}
+
+export interface ReportCardData {
+  student: Student;
+  schoolClass: SchoolClass;
+  term: Term;
+  year: AcademicYear | null;
+  level: Level | null;
+  cycle: Cycle;
+  serie: Serie | null;
+  results: ReportCardSubjectResult[];
+  average: number;
+  totalCoefficients: number;
+  hasGrades: boolean;
+  rank: number;
+  classSize: number;
+  classAverage: number | null;
+  attendance: {
+    present: number;
+    absent: number;
+    late: number;
+    justified: number;
+    total: number;
+    rate: number;
+  };
+  teacherComment: string;
+  decision: string;
+  mention: string;
+  mainTeacher: string;
+  evaluationTypes: EvaluationType[];
+  settings: {
+    showRanking: boolean;
+    showClassAverage: boolean;
+    maxScore: number;
+    passThreshold: number;
+  };
+  annual: {
+    average: number | null;
+    hasGrades: boolean;
+    periods: Array<{ termId: string; name: string; average: number | null; hasGrades: boolean }>;
+  };
+  generatedAt: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -497,7 +653,12 @@ export interface Database {
   terms: Term[];
   levels: Level[];
   classes: SchoolClass[];
+  series: Serie[];
   subjects: Subject[];
+  evaluationTypes: EvaluationType[];
+  gradeExemptions: GradeExemption[];
+  gradingSettings: GradingSettings;
+  reportCardSnapshots: ReportCardSnapshot[];
   students: Student[];
   staff: Staff[];
   users: UserAccount[];

@@ -513,19 +513,30 @@ export function StudentDetailPage() {
                   <DataTable
                     compact
                     columns={[
-                      { key: 'subject', header: 'Matière', render: (row) => <span className="text-xs font-medium text-slate-700">{row.subject.name}</span> },
+                      { key: 'subject', header: 'Matière', render: (row) => <span className="text-xs font-medium text-slate-700">{row.subjectName}</span> },
                       { key: 'coefficient', header: 'Coef.', align: 'center', render: (row) => <span className="text-xs text-slate-500">{row.coefficient}</span> },
                       {
                         key: 'average',
                         header: 'Moyenne',
                         align: 'right',
-                        render: (row) => <span className={cn('text-xs font-semibold', mentionClass(row.average))}>{row.average.toFixed(2)} / 20</span>,
+                        render: (row) =>
+                          row.exempted ? (
+                            <span className="text-xs text-slate-500">Dispensé</span>
+                          ) : row.average === null ? (
+                            <span className="text-xs text-slate-400">Non évalué</span>
+                          ) : (
+                            <span className={cn('text-xs font-semibold', mentionClass(row.average))}>{row.average.toFixed(2)} / 20</span>
+                          ),
                       },
                       {
                         key: 'mention',
                         header: 'Appréciation',
                         align: 'right',
-                        render: (row) => <span className="text-[11px] text-slate-500">{mention(row.average)}</span>,
+                        render: (row) => (
+                          <span className="text-[11px] text-slate-500">
+                            {row.exempted ? 'Dispensé' : row.average === null ? 'Non évalué' : mention(row.average)}
+                          </span>
+                        ),
                       },
                     ]}
                     data={reports[0].results}

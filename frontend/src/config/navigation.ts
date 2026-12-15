@@ -132,6 +132,12 @@ export const NAV_GROUPS: NavGroup[] = [
             icon: FileText,
             permission: 'academics.view',
           },
+          {
+            label: 'Règles pédagogiques',
+            path: '/academics/rules',
+            icon: SlidersHorizontal,
+            permission: 'academics.manage',
+          },
         ],
       },
       {

@@ -1,5 +1,6 @@
 import type { Database, SchoolSettings, UserAccount } from '../types';
 import { DEFAULT_ROLE_PERMISSIONS } from '../config/permissions';
+import { createDefaultGradingSettings } from './defaults';
 import { hashPassword } from '../utils/password';
 
 export const SUPERADMIN_USERNAME = 'admin';
@@ -58,7 +59,12 @@ export function seedDatabase(): Database {
     terms: [],
     levels: [],
     classes: [],
+    series: [],
     subjects: [],
+    evaluationTypes: [],
+    gradeExemptions: [],
+    gradingSettings: createDefaultGradingSettings(),
+    reportCardSnapshots: [],
     students: [],
     staff: [],
     users: [createSuperAdmin()],

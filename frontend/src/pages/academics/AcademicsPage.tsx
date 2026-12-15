@@ -609,6 +609,7 @@ export function AcademicsPage() {
         levels={levels}
         years={years}
         staff={staff}
+        series={overview?.series ?? []}
       />
       <SubjectFormModal open={subjectModal} onClose={() => setSubjectModal(false)} onSaved={refresh} subject={editingSubject} levels={levels} />
     </>

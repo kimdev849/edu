@@ -1,4 +1,13 @@
-import type { AcademicYear, Cycle, Level, SchoolClass, Subject, Term } from '../types';
+import type {
+  AcademicYear,
+  Cycle,
+  EvaluationType,
+  GradingSettings,
+  Level,
+  SchoolClass,
+  Subject,
+  Term,
+} from '../types';
 import { uid } from '../utils/format';
 
 /**
@@ -117,6 +126,85 @@ function buildTerms(year: AcademicYear): Term[] {
   ];
 }
 
+export const DEFAULT_EVALUATION_TYPES: EvaluationType[] = [
+  { id: 'composition', label: 'Composition', weight: 2, cycles: ['primaire', 'college', 'lycee'], active: true },
+  { id: 'devoir', label: 'Devoir', weight: 1, cycles: ['college', 'lycee'], active: true },
+  { id: 'interrogation', label: 'Interrogation', weight: 1, cycles: ['college', 'lycee'], active: true },
+];
+
+export function createDefaultEvaluationTypes(): EvaluationType[] {
+  return DEFAULT_EVALUATION_TYPES.map((type) => ({ ...type, cycles: [...type.cycles] }));
+}
+
+export function createDefaultGradingSettings(): GradingSettings {
+  return {
+    showRanking: true,
+    showClassAverage: true,
+    maxScore: 20,
+    passThreshold: 10,
+    yearlyRule: 'moyenne_des_periodes',
+    appreciations: [
+      { id: 'appr_insuffisant', min: 0, label: 'Insuffisant', comment: 'Résultats insuffisants. Un accompagnement et un suivi renforcé sont nécessaires.', decision: 'Doit poursuivre ses efforts' },
+      { id: 'appr_passable', min: 10, label: 'Passable', comment: 'Résultats moyens. Un travail plus régulier est attendu.', decision: 'Admis(e)' },
+      { id: 'appr_assez_bien', min: 12, label: 'Assez bien', comment: 'Résultats satisfaisants. Des progrès sont encore possibles.', decision: 'Admis(e)' },
+      { id: 'appr_bien', min: 14, label: 'Bien', comment: 'Très bon travail d’ensemble. Continuez sur cette dynamique.', decision: 'Admis(e)' },
+      { id: 'appr_tres_bien', min: 16, label: 'Très bien', comment: 'Excellent travail. Félicitations et poursuivez cet effort remarquable.', decision: 'Admis(e) avec mention' },
+    ],
+  };
+}
+
+const MONTH_NAMES = [
+  'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+  'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
+];
+
+function lastDayOfMonth(year: number, monthIndex: number): number {
+  return new Date(year, monthIndex + 1, 0).getDate();
+}
+
+/** Périodes mensuelles du primaire (septembre à juin) pour une année scolaire. */
+export function buildPrimaryMonthlyTerms(year: AcademicYear): Term[] {
+  const startYear = Number(year.startDate.slice(0, 4)) || new Date().getFullYear();
+  const sequence: Array<{ year: number; monthIndex: number }> = [];
+  for (let index = 8; index <= 11; index += 1) sequence.push({ year: startYear, monthIndex: index });
+  for (let index = 0; index <= 5; index += 1) sequence.push({ year: startYear + 1, monthIndex: index });
+  return sequence.map(({ year: y, monthIndex }, index) => ({
+    id: uid('term'),
+    name: MONTH_NAMES[monthIndex],
+    academicYearId: year.id,
+    startDate: `${y}-${String(monthIndex + 1).padStart(2, '0')}-01`,
+    endDate: `${y}-${String(monthIndex + 1).padStart(2, '0')}-${String(lastDayOfMonth(y, monthIndex)).padStart(2, '0')}`,
+    order: 100 + index,
+    kind: 'mois',
+    cycle: 'primaire',
+    month: `${y}-${String(monthIndex + 1).padStart(2, '0')}`,
+    weight: 1,
+  }));
+}
+
+/**
+ * Ajoute les périodes mensuelles manquantes d'une année scolaire du primaire.
+ * Les périodes déjà existantes (y compris les trimestres historiques) sont
+ * conservées intactes.
+ */
+export function missingPrimaryMonthlyTerms(year: AcademicYear, existing: Term[]): Term[] {
+  const alreadyMonthly = existing.some(
+    (term) => term.academicYearId === year.id && term.kind === 'mois' && (term.cycle ?? 'primaire') === 'primaire',
+  );
+  if (alreadyMonthly) return [];
+  const takenOrders = new Set(existing.filter((term) => term.academicYearId === year.id).map((term) => term.order));
+  return buildPrimaryMonthlyTerms(year).map((term, index) => {
+    let order = term.order;
+    while (takenOrders.has(order)) order += 1;
+    takenOrders.add(order);
+    return {
+      ...term,
+      id: uid('term'),
+      order,
+    };
+  });
+}
+
 export function createDefaultAcademicSetup(): AcademicSetup {
   const range = currentSchoolYearRange();
   const academicYear: AcademicYear = {
@@ -153,7 +241,7 @@ export function createDefaultAcademicSetup(): AcademicSetup {
 
   return {
     academicYears: [academicYear],
-    terms: buildTerms(academicYear),
+    terms: [...buildTerms(academicYear), ...buildPrimaryMonthlyTerms(academicYear)],
     levels,
     classes,
     subjects,

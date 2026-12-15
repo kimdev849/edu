@@ -1,35 +1,114 @@
 import { Router } from 'express';
+import type { Response } from 'express';
 import type {
   AcademicYear,
-  AttendanceRecord,
+  AppreciationBand,
+  Cycle,
+  EvaluationType,
   GradeType,
+  GradingSettings,
   Level,
+  PeriodKind,
+  ReportCardSnapshot,
   SchoolClass,
+  Serie,
   Subject,
+  SubjectCoefficient,
   Term,
 } from '../types';
 import { getDb, saveDb } from '../db/store';
 import { currentUser, requireAuth, requirePermission } from '../middleware/auth';
 import { asyncHandler, assert } from '../middleware/http';
 import { logActivity } from '../services/activity';
-import {
-  attendanceRate,
-  computeClassRanking,
-  computeStudentAverage,
-} from '../utils/calculations';
+import { allEvaluationTypes, buildReportCard, computeClassRankingForTerm, gradingSettingsOf } from '../utils/grading';
+import { missingPrimaryMonthlyTerms } from '../db/defaults';
 import { todayIso, uid } from '../utils/format';
 
 export const academicsRouter = Router();
 
 academicsRouter.use(requireAuth);
 
-function teacherComment(value: number, hasGrades: boolean): string {
-  if (!hasGrades) return 'Non évalué — aucune note enregistrée pour ce trimestre.';
-  if (value >= 16) return 'Excellent trimestre. Félicitations et poursuivez cet effort remarquable.';
-  if (value >= 14) return 'Très bon travail d’ensemble. Continuez sur cette dynamique.';
-  if (value >= 12) return 'Résultats satisfaisants. Des progrès sont encore possibles.';
-  if (value >= 10) return 'Résultats moyens. Un travail plus régulier est attendu.';
-  return 'Résultats insuffisants. Un accompagnement et un suivi renforcé sont nécessaires.';
+const CYCLES: Cycle[] = ['primaire', 'college', 'lycee'];
+const PERIOD_KINDS: PeriodKind[] = ['mois', 'trimestre', 'semestre', 'personnalise'];
+const LEGACY_GRADE_TYPES = ['devoir', 'composition'];
+
+// ---------------------------------------------------------------------------
+// Portée de l'enseignant
+// ---------------------------------------------------------------------------
+
+interface TeacherScope {
+  classIds: Set<string>;
+  subjectIds: Set<string>;
+}
+
+function teacherScope(db: ReturnType<typeof getDb>, res: Response): TeacherScope | null {
+  const session = currentUser(res);
+  if (session.role !== 'teacher') return null;
+  const account = db.users.find((user) => user.id === session.id);
+  const staff = account?.staffId ? db.staff.find((member) => member.id === account.staffId) : undefined;
+  return {
+    classIds: new Set(staff?.classIds ?? []),
+    subjectIds: new Set(staff?.subjectIds ?? []),
+  };
+}
+
+function assertClassAllowed(db: ReturnType<typeof getDb>, res: Response, classId: string): void {
+  const scope = teacherScope(db, res);
+  if (!scope) return;
+  assert(scope.classIds.has(classId), 403, 'Cette classe ne fait pas partie de vos classes affectées.');
+}
+
+function assertSubjectAllowed(db: ReturnType<typeof getDb>, res: Response, subjectId: string): void {
+  const scope = teacherScope(db, res);
+  if (!scope) return;
+  assert(scope.subjectIds.has(subjectId), 403, 'Cette matière ne fait pas partie de vos matières affectées.');
+}
+
+// ---------------------------------------------------------------------------
+// Validation des périodes et entrées
+// ---------------------------------------------------------------------------
+
+function validateTermPayload(input: Partial<Term>, academicYearId: string, order: number): void {
+  assert(typeof input.name === 'string' && input.name.trim(), 400, 'Le nom de la période est obligatoire.');
+  assert(academicYearId, 400, 'L’année scolaire est obligatoire.');
+  assert(typeof input.startDate === 'string' && input.startDate, 400, 'La date de début est obligatoire.');
+  assert(typeof input.endDate === 'string' && input.endDate, 400, 'La date de fin est obligatoire.');
+  assert(input.startDate <= input.endDate, 400, 'La date de fin doit être postérieure ou égale à la date de début.');
+  if (input.kind !== undefined) {
+    assert(PERIOD_KINDS.includes(input.kind), 400, 'Type de période invalide.');
+  }
+  if (input.cycle !== undefined && input.cycle !== null) {
+    assert(CYCLES.includes(input.cycle), 400, 'Cycle invalide.');
+  }
+  if (input.kind === 'mois') {
+    assert(typeof input.month === 'string' && /^\d{4}-\d{2}$/.test(input.month), 400, 'Le mois (AAAA-MM) est obligatoire pour une période mensuelle.');
+  }
+  if (input.weight !== undefined) {
+    assert(Number.isFinite(Number(input.weight)) && Number(input.weight) > 0, 400, 'Le poids de la période doit être supérieur à 0.');
+  }
+  assert(Number.isFinite(order) && order >= 0, 400, 'Ordre de période invalide.');
+}
+
+function normalizeCoefficients(value: unknown, db: ReturnType<typeof getDb>): SubjectCoefficient[] {
+  if (value === undefined) return [];
+  assert(Array.isArray(value), 400, 'Les coefficients doivent être une liste.');
+  const seen = new Set<string>();
+  const result: SubjectCoefficient[] = [];
+  value.forEach((raw) => {
+    const entry = raw as Partial<SubjectCoefficient>;
+    assert(typeof entry.levelId === 'string' && db.levels.some((level) => level.id === entry.levelId), 400, 'Niveau de coefficient introuvable.');
+    const serieId = entry.serieId ?? null;
+    if (serieId) {
+      assert(db.series.some((serie) => serie.id === serieId), 400, 'Série de coefficient introuvable.');
+    }
+    const coefficient = Number(entry.coefficient);
+    assert(Number.isFinite(coefficient) && coefficient > 0, 400, 'Le coefficient doit être supérieur à 0.');
+    const key = `${entry.levelId}::${serieId ?? ''}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push({ levelId: entry.levelId, serieId, coefficient });
+  });
+  return result;
 }
 
 academicsRouter.get(
@@ -37,12 +116,19 @@ academicsRouter.get(
   requireAuth,
   asyncHandler(async (_req, res) => {
     const db = getDb();
+    const scope = teacherScope(db, res);
+    const classes = scope
+      ? db.classes.filter((schoolClass) => scope.classIds.has(schoolClass.id))
+      : db.classes;
     res.json({
       years: db.academicYears,
       terms: db.terms,
       levels: db.levels,
-      classes: db.classes,
+      classes,
       subjects: db.subjects,
+      series: db.series ?? [],
+      evaluationTypes: allEvaluationTypes(db),
+      gradingSettings: gradingSettingsOf(db),
     });
   }),
 );
@@ -128,6 +214,11 @@ academicsRouter.delete(
       400,
       'Des notes sont rattachées à cette année scolaire.',
     );
+    assert(
+      !(db.reportCardSnapshots ?? []).some((snapshot) => snapshot.academicYearId === id),
+      400,
+      'Des bulletins archivés sont rattachés à cette année scolaire.',
+    );
     db.academicYears = db.academicYears.filter((item) => item.id !== id);
     db.terms = db.terms.filter((term) => term.academicYearId !== id);
     await saveDb(db);
@@ -136,7 +227,7 @@ academicsRouter.delete(
 );
 
 // ---------------------------------------------------------------------------
-// Trimestres
+// Périodes (mois, trimestres, semestres, personnalisées)
 // ---------------------------------------------------------------------------
 
 academicsRouter.get(
@@ -154,27 +245,43 @@ academicsRouter.post(
   requirePermission('academics.manage'),
   asyncHandler(async (req, res) => {
     const input = (req.body ?? {}) as Partial<Term>;
-    assert(typeof input.name === 'string' && input.name.trim(), 400, 'Le nom du trimestre est obligatoire.');
-    assert(
-      typeof input.academicYearId === 'string' && input.academicYearId,
-      400,
-      'L’année scolaire est obligatoire.',
-    );
-    assert(typeof input.startDate === 'string' && input.startDate, 400, 'La date de début est obligatoire.');
-    assert(typeof input.endDate === 'string' && input.endDate, 400, 'La date de fin est obligatoire.');
-
+    assert(typeof input.academicYearId === 'string' && input.academicYearId, 400, 'L’année scolaire est obligatoire.');
     const db = getDb();
+    assert(db.academicYears.some((year) => year.id === input.academicYearId), 400, 'Année scolaire introuvable.');
+    const order = Number(input.order ?? db.terms.filter((term) => term.academicYearId === input.academicYearId).length + 1);
+    validateTermPayload(input, input.academicYearId, order);
+
     const term: Term = {
       id: uid('term'),
-      name: input.name,
+      name: (input.name as string).trim(),
       academicYearId: input.academicYearId,
-      startDate: input.startDate,
-      endDate: input.endDate,
-      order: Number(input.order ?? db.terms.length + 1),
+      startDate: input.startDate as string,
+      endDate: input.endDate as string,
+      order,
+      kind: input.kind ?? 'trimestre',
+      cycle: input.cycle ?? null,
+      ...(input.kind === 'mois' ? { month: input.month } : {}),
+      weight: Number(input.weight ?? 1),
+      closed: false,
     };
     db.terms.push(term);
     await saveDb(db);
     res.status(201).json(term);
+  }),
+);
+
+academicsRouter.post(
+  '/terms/monthly',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as { academicYearId?: string };
+    const db = getDb();
+    const year = db.academicYears.find((item) => item.id === body.academicYearId);
+    assert(year, 404, 'Année scolaire introuvable.');
+    const created = missingPrimaryMonthlyTerms(year, db.terms);
+    db.terms.push(...created);
+    await saveDb(db);
+    res.status(201).json({ created: created.length, terms: created });
   }),
 );
 
@@ -184,8 +291,30 @@ academicsRouter.put(
   asyncHandler(async (req, res) => {
     const db = getDb();
     const id = req.params.id;
-    assert(db.terms.some((term) => term.id === id), 404, 'Trimestre introuvable.');
-    db.terms = db.terms.map((term) => (term.id === id ? { ...term, ...(req.body as Partial<Term>), id } : term));
+    const existing = db.terms.find((term) => term.id === id);
+    assert(existing, 404, 'Période introuvable.');
+    assert(!existing.closed, 400, 'Cette période est clôturée : réouvrez-la avant de la modifier.');
+    const input = (req.body ?? {}) as Partial<Term>;
+    const academicYearId = input.academicYearId ?? existing.academicYearId;
+    assert(db.academicYears.some((year) => year.id === academicYearId), 400, 'Année scolaire introuvable.');
+    const order = input.order !== undefined ? Number(input.order) : existing.order;
+    const merged = { ...existing, ...input };
+    validateTermPayload(merged, academicYearId, order);
+    db.terms = db.terms.map((term) =>
+      term.id === id
+        ? {
+            ...term,
+            ...input,
+            id,
+            academicYearId,
+            order,
+            name: (merged.name as string).trim(),
+            kind: merged.kind ?? 'trimestre',
+            cycle: merged.cycle ?? null,
+            weight: Number(merged.weight ?? 1),
+          }
+        : term,
+    );
     await saveDb(db);
     res.json(db.terms.find((term) => term.id === id));
   }),
@@ -197,11 +326,89 @@ academicsRouter.delete(
   asyncHandler(async (req, res) => {
     const db = getDb();
     const id = req.params.id;
-    assert(db.terms.some((term) => term.id === id), 404, 'Trimestre introuvable.');
-    assert(!db.grades.some((grade) => grade.termId === id), 400, 'Des notes sont associées à ce trimestre.');
+    const existing = db.terms.find((term) => term.id === id);
+    assert(existing, 404, 'Période introuvable.');
+    assert(!existing.closed, 400, 'Impossible de supprimer une période clôturée.');
+    assert(!db.grades.some((grade) => grade.termId === id), 400, 'Des notes sont associées à cette période.');
     db.terms = db.terms.filter((term) => term.id !== id);
+    db.gradeExemptions = (db.gradeExemptions ?? []).filter((entry) => entry.termId !== id);
     await saveDb(db);
     res.status(204).end();
+  }),
+);
+
+academicsRouter.post(
+  '/terms/:id/close',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const term = db.terms.find((item) => item.id === req.params.id);
+    assert(term, 404, 'Période introuvable.');
+    assert(!term.closed, 400, 'Cette période est déjà clôturée.');
+    term.closed = true;
+    term.closedAt = new Date().toISOString();
+    term.closedBy = currentUser(res).name;
+
+    // Archive les bulletins de tous les élèves concernés avec les règles et
+    // coefficients appliqués à cet instant : une modification ultérieure des
+    // coefficients ne change pas ces bulletins.
+    const snapshots: ReportCardSnapshot[] = [];
+    const students = db.students.filter((student) => student.status === 'actif' && student.classId);
+    students.forEach((student) => {
+      const schoolClass = db.classes.find((item) => item.id === student.classId);
+      if (!schoolClass) return;
+      const level = db.levels.find((item) => item.id === schoolClass.levelId);
+      const cycle = level?.cycle ?? 'college';
+      if (term.cycle && term.cycle !== cycle) return;
+      if (!term.cycle && db.classes.filter((item) => item.id === schoolClass.id).length === 0) return;
+      try {
+        const data = buildReportCard(db, student, term);
+        snapshots.push({
+          id: uid('rc'),
+          studentId: student.id,
+          classId: schoolClass.id,
+          termId: term.id,
+          academicYearId: term.academicYearId,
+          createdAt: new Date().toISOString(),
+          createdBy: currentUser(res).name,
+          reason: 'cloture',
+          data,
+        });
+      } catch {
+        // Un élève sans classe ou données incomplètes n'empêche pas la clôture.
+      }
+    });
+    db.reportCardSnapshots = [...(db.reportCardSnapshots ?? []), ...snapshots];
+    logActivity(db, {
+      type: 'grade',
+      title: 'Période clôturée',
+      description: `${term.name} clôturée · ${snapshots.length} bulletin(s) archivé(s)`,
+      actor: currentUser(res).name,
+    });
+    await saveDb(db);
+    res.json({ term, snapshots: snapshots.length });
+  }),
+);
+
+academicsRouter.post(
+  '/terms/:id/reopen',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const term = db.terms.find((item) => item.id === req.params.id);
+    assert(term, 404, 'Période introuvable.');
+    assert(term.closed, 400, 'Cette période n’est pas clôturée.');
+    term.closed = false;
+    delete term.closedAt;
+    delete term.closedBy;
+    logActivity(db, {
+      type: 'grade',
+      title: 'Période réouverte',
+      description: `${term.name} réouverte par ${currentUser(res).name}`,
+      actor: currentUser(res).name,
+    });
+    await saveDb(db);
+    res.json(term);
   }),
 );
 
@@ -267,8 +474,92 @@ academicsRouter.delete(
     db.subjects = db.subjects.map((subject) => ({
       ...subject,
       levelIds: subject.levelIds.filter((levelId) => levelId !== id),
+      coefficients: (subject.coefficients ?? []).filter((entry) => entry.levelId !== id),
+    }));
+    db.series = (db.series ?? []).map((serie) => ({
+      ...serie,
+      levelIds: serie.levelIds.filter((levelId) => levelId !== id),
     }));
     db.feeStructures = db.feeStructures.filter((fee) => fee.levelId !== id);
+    await saveDb(db);
+    res.status(204).end();
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Séries (lycée et autres sections)
+// ---------------------------------------------------------------------------
+
+academicsRouter.get(
+  '/series',
+  requireAuth,
+  asyncHandler(async (_req, res) => {
+    res.json(getDb().series ?? []);
+  }),
+);
+
+academicsRouter.post(
+  '/series',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const input = (req.body ?? {}) as Partial<Serie>;
+    assert(typeof input.name === 'string' && input.name.trim(), 400, 'Le nom de la série est obligatoire.');
+    const db = getDb();
+    assert(
+      !(db.series ?? []).some((serie) => serie.name.toLowerCase() === input.name!.trim().toLowerCase()),
+      409,
+      'Une série porte déjà ce nom.',
+    );
+    const levelIds = Array.isArray(input.levelIds) ? input.levelIds : [];
+    assert(levelIds.every((id) => db.levels.some((level) => level.id === id)), 400, 'Niveau de série introuvable.');
+    const serie: Serie = { id: uid('ser'), name: input.name.trim(), levelIds };
+    db.series = [...(db.series ?? []), serie];
+    await saveDb(db);
+    res.status(201).json(serie);
+  }),
+);
+
+academicsRouter.put(
+  '/series/:id',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = req.params.id;
+    const existing = (db.series ?? []).find((serie) => serie.id === id);
+    assert(existing, 404, 'Série introuvable.');
+    const input = (req.body ?? {}) as Partial<Serie>;
+    if (input.name !== undefined) assert(typeof input.name === 'string' && input.name.trim(), 400, 'Le nom de la série est obligatoire.');
+    if (input.levelIds !== undefined) {
+      assert(Array.isArray(input.levelIds) && input.levelIds.every((lid) => db.levels.some((level) => level.id === lid)), 400, 'Niveau de série introuvable.');
+    }
+    db.series = (db.series ?? []).map((serie) =>
+      serie.id === id
+        ? {
+            ...serie,
+            ...(input.name !== undefined ? { name: (input.name as string).trim() } : {}),
+            ...(input.levelIds !== undefined ? { levelIds: input.levelIds as string[] } : {}),
+            id,
+          }
+        : serie,
+    );
+    await saveDb(db);
+    res.json((db.series ?? []).find((serie) => serie.id === id));
+  }),
+);
+
+academicsRouter.delete(
+  '/series/:id',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = req.params.id;
+    assert((db.series ?? []).some((serie) => serie.id === id), 404, 'Série introuvable.');
+    assert(!db.classes.some((schoolClass) => schoolClass.serieId === id), 400, 'Des classes utilisent encore cette série.');
+    db.series = (db.series ?? []).filter((serie) => serie.id !== id);
+    db.subjects = db.subjects.map((subject) => ({
+      ...subject,
+      coefficients: (subject.coefficients ?? []).filter((entry) => entry.serieId !== id),
+    }));
     await saveDb(db);
     res.status(204).end();
   }),
@@ -282,7 +573,9 @@ academicsRouter.get(
   '/classes',
   requireAuth,
   asyncHandler(async (_req, res) => {
-    res.json(getDb().classes);
+    const db = getDb();
+    const scope = teacherScope(db, res);
+    res.json(scope ? db.classes.filter((schoolClass) => scope.classIds.has(schoolClass.id)) : db.classes);
   }),
 );
 
@@ -299,6 +592,8 @@ academicsRouter.post(
       'L’année scolaire est obligatoire.',
     );
     const db = getDb();
+    assert(db.levels.some((level) => level.id === input.levelId), 400, 'Niveau introuvable.');
+    if (input.serieId) assert((db.series ?? []).some((serie) => serie.id === input.serieId), 400, 'Série introuvable.');
     assert(
       !db.classes.some((schoolClass) => schoolClass.name.toLowerCase() === input.name!.toLowerCase()),
       409,
@@ -313,6 +608,7 @@ academicsRouter.post(
       room: input.room ?? '',
       capacity: Number(input.capacity ?? 30),
       tuitionFee: Number(input.tuitionFee ?? 0),
+      serieId: input.serieId ?? null,
     };
     db.classes.push(schoolClass);
     await saveDb(db);
@@ -327,8 +623,10 @@ academicsRouter.put(
     const db = getDb();
     const id = req.params.id;
     assert(db.classes.some((schoolClass) => schoolClass.id === id), 404, 'Classe introuvable.');
+    const input = (req.body ?? {}) as Partial<SchoolClass>;
+    if (input.serieId) assert((db.series ?? []).some((serie) => serie.id === input.serieId), 400, 'Série introuvable.');
     db.classes = db.classes.map((schoolClass) =>
-      schoolClass.id === id ? { ...schoolClass, ...(req.body as Partial<SchoolClass>), id } : schoolClass,
+      schoolClass.id === id ? { ...schoolClass, ...input, id } : schoolClass,
     );
     await saveDb(db);
     res.json(db.classes.find((schoolClass) => schoolClass.id === id));
@@ -381,12 +679,15 @@ academicsRouter.post(
       409,
       'Ce code matière est déjà utilisé.',
     );
+    const levelIds = Array.isArray(input.levelIds) ? input.levelIds : [];
+    assert(levelIds.every((id) => db.levels.some((level) => level.id === id)), 400, 'Niveau de matière introuvable.');
     const subject: Subject = {
       id: uid('sub'),
-      name: input.name,
-      code: input.code,
-      coefficient: Number(input.coefficient ?? 1),
-      levelIds: Array.isArray(input.levelIds) ? input.levelIds : [],
+      name: input.name.trim(),
+      code: input.code.trim(),
+      coefficient: Number(input.coefficient) > 0 ? Number(input.coefficient) : 1,
+      levelIds,
+      coefficients: normalizeCoefficients(input.coefficients, db),
     };
     db.subjects.push(subject);
     await saveDb(db);
@@ -401,8 +702,26 @@ academicsRouter.put(
     const db = getDb();
     const id = req.params.id;
     assert(db.subjects.some((subject) => subject.id === id), 404, 'Matière introuvable.');
+    const input = (req.body ?? {}) as Partial<Subject>;
+    if (input.levelIds !== undefined) {
+      assert(Array.isArray(input.levelIds) && input.levelIds.every((lid) => db.levels.some((level) => level.id === lid)), 400, 'Niveau de matière introuvable.');
+    }
+    if (input.coefficient !== undefined) {
+      assert(Number.isFinite(Number(input.coefficient)) && Number(input.coefficient) > 0, 400, 'Le coefficient doit être supérieur à 0.');
+    }
+    const coefficients = input.coefficients !== undefined ? normalizeCoefficients(input.coefficients, db) : undefined;
     db.subjects = db.subjects.map((subject) =>
-      subject.id === id ? { ...subject, ...(req.body as Partial<Subject>), id } : subject,
+      subject.id === id
+        ? {
+            ...subject,
+            ...(input.name !== undefined ? { name: String(input.name).trim() } : {}),
+            ...(input.code !== undefined ? { code: String(input.code).trim() } : {}),
+            ...(input.coefficient !== undefined ? { coefficient: Number(input.coefficient) } : {}),
+            ...(input.levelIds !== undefined ? { levelIds: input.levelIds } : {}),
+            ...(coefficients !== undefined ? { coefficients } : {}),
+            id,
+          }
+        : subject,
     );
     await saveDb(db);
     res.json(db.subjects.find((subject) => subject.id === id));
@@ -419,6 +738,7 @@ academicsRouter.delete(
     assert(!db.grades.some((grade) => grade.subjectId === id), 400, 'Des notes sont associées à cette matière.');
     assert(!db.timetable.some((slot) => slot.subjectId === id), 400, 'Cette matière figure dans l’emploi du temps.');
     db.subjects = db.subjects.filter((subject) => subject.id !== id);
+    db.gradeExemptions = (db.gradeExemptions ?? []).filter((entry) => entry.subjectId !== id);
     db.staff = db.staff.map((member) => ({
       ...member,
       subjectIds: member.subjectIds.filter((subjectId) => subjectId !== id),
@@ -429,7 +749,150 @@ academicsRouter.delete(
 );
 
 // ---------------------------------------------------------------------------
-// Notes, classements et bulletins
+// Configuration pédagogique (types d'évaluations, options de calcul)
+// ---------------------------------------------------------------------------
+
+academicsRouter.get(
+  '/evaluation-types',
+  requirePermission('academics.view'),
+  asyncHandler(async (_req, res) => {
+    res.json(allEvaluationTypes(getDb()));
+  }),
+);
+
+academicsRouter.post(
+  '/evaluation-types',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const input = (req.body ?? {}) as Partial<EvaluationType>;
+    assert(typeof input.label === 'string' && input.label.trim(), 400, 'Le libellé du type d’évaluation est obligatoire.');
+    const weight = Number(input.weight ?? 1);
+    assert(Number.isFinite(weight) && weight > 0, 400, 'La pondération doit être supérieure à 0.');
+    const cycles = Array.isArray(input.cycles) ? input.cycles : [];
+    assert(cycles.length > 0 && cycles.every((cycle) => CYCLES.includes(cycle)), 400, 'Sélectionnez au moins un cycle.');
+    const db = getDb();
+    const type: EvaluationType = {
+      id: uid('eval'),
+      label: input.label.trim(),
+      weight,
+      cycles,
+      active: input.active !== false,
+    };
+    db.evaluationTypes = [...allEvaluationTypes(db), type];
+    await saveDb(db);
+    res.status(201).json(type);
+  }),
+);
+
+academicsRouter.put(
+  '/evaluation-types/:id',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = req.params.id;
+    const existing = allEvaluationTypes(db).find((type) => type.id === id);
+    assert(existing, 404, 'Type d’évaluation introuvable.');
+    const input = (req.body ?? {}) as Partial<EvaluationType>;
+    if (input.label !== undefined) assert(typeof input.label === 'string' && input.label.trim(), 400, 'Le libellé est obligatoire.');
+    if (input.weight !== undefined) assert(Number.isFinite(Number(input.weight)) && Number(input.weight) > 0, 400, 'La pondération doit être supérieure à 0.');
+    if (input.cycles !== undefined) {
+      assert(Array.isArray(input.cycles) && input.cycles.length > 0 && input.cycles.every((cycle) => CYCLES.includes(cycle)), 400, 'Sélectionnez au moins un cycle.');
+    }
+    db.evaluationTypes = allEvaluationTypes(db).map((type) =>
+      type.id === id
+        ? {
+            ...type,
+            ...(input.label !== undefined ? { label: input.label.trim() } : {}),
+            ...(input.weight !== undefined ? { weight: Number(input.weight) } : {}),
+            ...(input.cycles !== undefined ? { cycles: input.cycles } : {}),
+            ...(input.active !== undefined ? { active: Boolean(input.active) } : {}),
+            id,
+          }
+        : type,
+    );
+    await saveDb(db);
+    res.json(db.evaluationTypes.find((type) => type.id === id));
+  }),
+);
+
+academicsRouter.delete(
+  '/evaluation-types/:id',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = req.params.id;
+    assert(allEvaluationTypes(db).some((type) => type.id === id), 404, 'Type d’évaluation introuvable.');
+    assert(!db.grades.some((grade) => grade.type === id), 400, 'Des notes utilisent déjà ce type d’évaluation.');
+    db.evaluationTypes = allEvaluationTypes(db).filter((type) => type.id !== id);
+    await saveDb(db);
+    res.status(204).end();
+  }),
+);
+
+academicsRouter.get(
+  '/grading-settings',
+  requirePermission('academics.view'),
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    res.json({
+      settings: gradingSettingsOf(db),
+      evaluationTypes: allEvaluationTypes(db),
+      series: db.series ?? [],
+      periods: db.terms,
+    });
+  }),
+);
+
+academicsRouter.put(
+  '/grading-settings',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const current = gradingSettingsOf(db);
+    const input = (req.body ?? {}) as Partial<GradingSettings>;
+    const maxScore = input.maxScore !== undefined ? Number(input.maxScore) : current.maxScore;
+    assert(Number.isFinite(maxScore) && maxScore > 0 && maxScore <= 100, 400, 'Le barème doit être compris entre 1 et 100.');
+    const passThreshold = input.passThreshold !== undefined ? Number(input.passThreshold) : current.passThreshold;
+    assert(Number.isFinite(passThreshold) && passThreshold >= 0 && passThreshold <= maxScore, 400, 'Le seuil de réussite est invalide.');
+    let appreciations: AppreciationBand[] = current.appreciations;
+    if (input.appreciations !== undefined) {
+      assert(Array.isArray(input.appreciations) && input.appreciations.length > 0, 400, 'Définissez au moins un palier d’appréciation.');
+      appreciations = input.appreciations.map((raw, index) => {
+        const band = raw as Partial<AppreciationBand>;
+        const min = Number(band.min);
+        assert(Number.isFinite(min) && min >= 0 && min <= maxScore, 400, `Le minimum du palier ${index + 1} est invalide.`);
+        assert(typeof band.label === 'string' && band.label.trim(), 400, `Le libellé du palier ${index + 1} est obligatoire.`);
+        return {
+          id: band.id || uid('appr'),
+          min,
+          label: band.label.trim(),
+          comment: typeof band.comment === 'string' ? band.comment : '',
+          decision: typeof band.decision === 'string' ? band.decision : '',
+        };
+      });
+    }
+    const next: GradingSettings = {
+      showRanking: input.showRanking !== undefined ? Boolean(input.showRanking) : current.showRanking,
+      showClassAverage: input.showClassAverage !== undefined ? Boolean(input.showClassAverage) : current.showClassAverage,
+      maxScore,
+      passThreshold,
+      yearlyRule: input.yearlyRule === 'moyenne_generale' ? 'moyenne_generale' : input.yearlyRule === 'moyenne_des_periodes' ? 'moyenne_des_periodes' : current.yearlyRule,
+      appreciations,
+    };
+    db.gradingSettings = next;
+    logActivity(db, {
+      type: 'grade',
+      title: 'Règles pédagogiques mises à jour',
+      description: 'Paramètres de calcul, barème ou appréciations modifiés',
+      actor: currentUser(res).name,
+    });
+    await saveDb(db);
+    res.json(next);
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Notes, dispenses, classements et bulletins
 // ---------------------------------------------------------------------------
 
 academicsRouter.get(
@@ -439,11 +902,16 @@ academicsRouter.get(
     const classId = typeof req.query.classId === 'string' ? req.query.classId : undefined;
     const termId = typeof req.query.termId === 'string' ? req.query.termId : undefined;
     const subjectId = typeof req.query.subjectId === 'string' ? req.query.subjectId : undefined;
+    const db = getDb();
+    const scope = teacherScope(db, res);
+    if (classId) assertClassAllowed(db, res, classId);
+    if (subjectId && scope) assertSubjectAllowed(db, res, subjectId);
     res.json(
-      getDb().grades.filter((grade) => {
+      db.grades.filter((grade) => {
         if (classId && grade.classId !== classId) return false;
         if (termId && grade.termId !== termId) return false;
         if (subjectId && grade.subjectId !== subjectId) return false;
+        if (scope && (!scope.classIds.has(grade.classId) || !scope.subjectIds.has(grade.subjectId))) return false;
         return true;
       }),
     );
@@ -462,21 +930,51 @@ academicsRouter.post(
     };
     assert(typeof body.classId === 'string' && body.classId, 400, 'La classe est obligatoire.');
     assert(typeof body.subjectId === 'string' && body.subjectId, 400, 'La matière est obligatoire.');
-    assert(typeof body.termId === 'string' && body.termId, 400, 'Le trimestre est obligatoire.');
+    assert(typeof body.termId === 'string' && body.termId, 400, 'La période est obligatoire.');
     assert(Array.isArray(body.entries), 400, 'Le tableau « entries » est obligatoire.');
 
+    const db = getDb();
+    const schoolClass = db.classes.find((item) => item.id === body.classId);
+    assert(schoolClass, 404, 'Classe introuvable.');
+    const subject = db.subjects.find((item) => item.id === body.subjectId);
+    assert(subject, 404, 'Matière introuvable.');
+    const term = db.terms.find((item) => item.id === body.termId);
+    assert(term, 404, 'Période introuvable.');
+    const level = db.levels.find((item) => item.id === schoolClass.levelId);
+    assert(level, 404, 'Niveau de la classe introuvable.');
+    if (subject.levelIds.length > 0) {
+      assert(subject.levelIds.includes(level.id), 400, `La matière « ${subject.name} » n’est pas rattachée au niveau ${level.name}.`);
+    }
+    assertClassAllowed(db, res, body.classId);
+    assertSubjectAllowed(db, res, body.subjectId);
+    assert(
+      !term.closed,
+      400,
+      `La période « ${term.name} » est clôturée. Demandez à l’administration de la réouvrir pour modifier les notes.`,
+    );
+
+    const settings = gradingSettingsOf(db);
+    const maxScore = settings.maxScore;
+    const configuredTypes = new Set(allEvaluationTypes(db).map((type) => type.id));
     body.entries.forEach((entry) => {
-      if (entry.score === null || entry.score === undefined || Number.isNaN(Number(entry.score))) {
-        return;
-      }
+      assert(typeof entry.studentId === 'string' && entry.studentId, 400, 'Élève manquant dans la saisie.');
+      assert(typeof entry.type === 'string' && entry.type.trim(), 400, 'Type d’évaluation manquant.');
+      const allowed = configuredTypes.size > 0 ? configuredTypes.has(entry.type) : LEGACY_GRADE_TYPES.includes(entry.type);
+      assert(allowed, 400, `Type d’évaluation « ${entry.type} » inconnu.`);
+      const student = db.students.find((item) => item.id === entry.studentId);
+      assert(student, 404, 'Élève introuvable dans la classe.');
+      assert(student.classId === body.classId, 400, 'Un élève sélectionné n’appartient pas à cette classe.');
+      if (entry.score === null || entry.score === undefined || Number.isNaN(Number(entry.score))) return;
       const score = Number(entry.score);
-      assert(score >= 0 && score <= 20, 400, 'Les notes doivent être comprises entre 0 et 20.');
+      assert(
+        score >= 0 && score <= maxScore,
+        400,
+        `Les notes doivent être comprises entre 0 et ${maxScore}. Corrigez la note de ${student.firstName} ${student.lastName}.`,
+      );
     });
 
-    const db = getDb();
     const today = todayIso();
     let saved = 0;
-
     body.entries.forEach((entry) => {
       const existing = db.grades.find(
         (grade) =>
@@ -511,11 +1009,90 @@ academicsRouter.post(
     logActivity(db, {
       type: 'grade',
       title: 'Notes enregistrées',
-      description: `${saved} note(s) enregistrée(s) pour une classe`,
+      description: `${saved} note(s) enregistrée(s) — ${schoolClass.name} · ${subject.name} · ${term.name}`,
       actor: currentUser(res).name,
     });
     await saveDb(db);
     res.json(saved);
+  }),
+);
+
+academicsRouter.get(
+  '/grade-exemptions',
+  requirePermission('academics.view'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const termId = typeof req.query.termId === 'string' ? req.query.termId : undefined;
+    const classId = typeof req.query.classId === 'string' ? req.query.classId : undefined;
+    if (classId) assertClassAllowed(db, res, classId);
+    const studentIds = classId
+      ? new Set(db.students.filter((student) => student.classId === classId).map((student) => student.id))
+      : null;
+    res.json(
+      (db.gradeExemptions ?? []).filter(
+        (entry) =>
+          (!termId || entry.termId === termId) && (!studentIds || studentIds.has(entry.studentId)),
+      ),
+    );
+  }),
+);
+
+academicsRouter.post(
+  '/grade-exemptions',
+  requirePermission('grades.manage'),
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as {
+      studentId?: string;
+      subjectId?: string;
+      termId?: string;
+      exempted?: boolean;
+      reason?: string;
+    };
+    assert(typeof body.studentId === 'string' && body.studentId, 400, 'L’élève est obligatoire.');
+    assert(typeof body.subjectId === 'string' && body.subjectId, 400, 'La matière est obligatoire.');
+    assert(typeof body.termId === 'string' && body.termId, 400, 'La période est obligatoire.');
+    const db = getDb();
+    const student = db.students.find((item) => item.id === body.studentId);
+    assert(student, 404, 'Élève introuvable.');
+    assert(student.classId, 400, 'Cet élève n’a pas de classe.');
+    const term = db.terms.find((item) => item.id === body.termId);
+    assert(term, 404, 'Période introuvable.');
+    assert(!term.closed, 400, `La période « ${term.name} » est clôturée.`);
+    assert(db.subjects.some((item) => item.id === body.subjectId), 404, 'Matière introuvable.');
+    assertClassAllowed(db, res, student.classId);
+    assertSubjectAllowed(db, res, body.subjectId);
+
+    const existing = (db.gradeExemptions ?? []).find(
+      (entry) =>
+        entry.studentId === body.studentId &&
+        entry.subjectId === body.subjectId &&
+        entry.termId === body.termId,
+    );
+    if (body.exempted) {
+      if (!existing) {
+        db.gradeExemptions = [
+          ...(db.gradeExemptions ?? []),
+          {
+            id: uid('disp'),
+            studentId: body.studentId,
+            subjectId: body.subjectId,
+            termId: body.termId,
+            reason: typeof body.reason === 'string' ? body.reason.trim() : '',
+            createdAt: new Date().toISOString(),
+          },
+        ];
+      }
+    } else {
+      db.gradeExemptions = (db.gradeExemptions ?? []).filter((entry) => entry.id !== existing?.id);
+    }
+    logActivity(db, {
+      type: 'grade',
+      title: body.exempted ? 'Élève dispensé' : 'Dispense retirée',
+      description: `${student.firstName} ${student.lastName} · ${term.name}`,
+      actor: currentUser(res).name,
+    });
+    await saveDb(db);
+    res.json({ exempted: Boolean(body.exempted) });
   }),
 );
 
@@ -527,9 +1104,87 @@ academicsRouter.get(
     const termId = typeof req.query.termId === 'string' ? req.query.termId : '';
     assert(classId && termId, 400, 'Les paramètres « classId » et « termId » sont obligatoires.');
     const db = getDb();
-    const students = db.students.filter((student) => student.classId === classId && student.status === 'actif');
-    const grades = db.grades.filter((grade) => grade.classId === classId && grade.termId === termId);
-    res.json(computeClassRanking(students, grades, db.subjects, termId));
+    assertClassAllowed(db, res, classId);
+    assert(db.terms.some((term) => term.id === termId), 404, 'Période introuvable.');
+    res.json(computeClassRankingForTerm(db, classId, termId));
+  }),
+);
+
+academicsRouter.get(
+  '/report-cards',
+  requirePermission('academics.view'),
+  asyncHandler(async (req, res) => {
+    const classId = typeof req.query.classId === 'string' ? req.query.classId : '';
+    const termId = typeof req.query.termId === 'string' ? req.query.termId : '';
+    assert(classId && termId, 400, 'Les paramètres « classId » et « termId » sont obligatoires.');
+    const db = getDb();
+    assertClassAllowed(db, res, classId);
+    const term = db.terms.find((item) => item.id === termId);
+    assert(term, 404, 'Période introuvable.');
+    const students = db.students
+      .filter((student) => student.classId === classId && student.status === 'actif')
+      .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
+    res.json(students.map((student) => buildReportCard(db, student, term)));
+  }),
+);
+
+academicsRouter.get(
+  '/report-card-snapshots',
+  requirePermission('academics.view'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const studentId = typeof req.query.studentId === 'string' ? req.query.studentId : undefined;
+    const classId = typeof req.query.classId === 'string' ? req.query.classId : undefined;
+    const termId = typeof req.query.termId === 'string' ? req.query.termId : undefined;
+    const scope = teacherScope(db, res);
+    if (classId) assertClassAllowed(db, res, classId);
+    const snapshots = (db.reportCardSnapshots ?? [])
+      .filter((snapshot) => {
+        if (studentId && snapshot.studentId !== studentId) return false;
+        if (classId && snapshot.classId !== classId) return false;
+        if (termId && snapshot.termId !== termId) return false;
+        if (scope && !scope.classIds.has(snapshot.classId)) return false;
+        return true;
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    res.json(snapshots);
+  }),
+);
+
+academicsRouter.post(
+  '/report-cards/:studentId/validate',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as { termId?: string };
+    assert(typeof body.termId === 'string' && body.termId, 400, 'La période est obligatoire.');
+    const db = getDb();
+    const student = db.students.find((item) => item.id === req.params.studentId);
+    assert(student, 404, 'Élève introuvable.');
+    const term = db.terms.find((item) => item.id === body.termId);
+    assert(term, 404, 'Période introuvable.');
+    const schoolClass = db.classes.find((item) => item.id === student.classId);
+    assert(schoolClass, 400, 'Cet élève n’a pas de classe.');
+    const data = buildReportCard(db, student, term);
+    const snapshot: ReportCardSnapshot = {
+      id: uid('rc'),
+      studentId: student.id,
+      classId: schoolClass.id,
+      termId: term.id,
+      academicYearId: term.academicYearId,
+      createdAt: new Date().toISOString(),
+      createdBy: currentUser(res).name,
+      reason: 'validation',
+      data,
+    };
+    db.reportCardSnapshots = [...(db.reportCardSnapshots ?? []), snapshot];
+    logActivity(db, {
+      type: 'grade',
+      title: 'Bulletin validé',
+      description: `${student.firstName} ${student.lastName} · ${term.name}`,
+      actor: currentUser(res).name,
+    });
+    await saveDb(db);
+    res.status(201).json(snapshot);
   }),
 );
 
@@ -542,51 +1197,10 @@ academicsRouter.get(
     const db = getDb();
     const student = db.students.find((item) => item.id === req.params.studentId);
     assert(student, 404, 'Élève introuvable.');
+    assert(student.classId, 400, 'Aucune classe associée à cet élève.');
+    assertClassAllowed(db, res, student.classId);
     const term = db.terms.find((item) => item.id === termId);
-    assert(term, 404, 'Trimestre introuvable.');
-    const schoolClass = db.classes.find((item) => item.id === student.classId);
-    assert(schoolClass, 404, 'Aucune classe associée à cet élève.');
-
-    const classStudents = db.students.filter(
-      (item) => item.classId === schoolClass.id && item.status === 'actif',
-    );
-    const classGrades = db.grades.filter(
-      (grade) => grade.classId === schoolClass.id && grade.termId === termId,
-    );
-    const ranking = computeClassRanking(classStudents, classGrades, db.subjects, termId);
-    const computed = computeStudentAverage(student.id, termId, db.grades, db.subjects);
-    const rankEntry = ranking.find((entry) => entry.student.id === student.id);
-
-    const records: AttendanceRecord[] = db.attendance.filter(
-      (record) =>
-        record.studentId === student.id && record.date >= term.startDate && record.date <= term.endDate,
-    );
-    const count = (status: AttendanceRecord['status']) =>
-      records.filter((record) => record.status === status).length;
-    const mainTeacher = db.staff.find((member) => member.id === schoolClass.mainTeacherId);
-
-    res.json({
-      student,
-      schoolClass,
-      term,
-      year: db.academicYears.find((year) => year.id === term.academicYearId) ?? null,
-      results: computed.subjects,
-      average: computed.average,
-      totalCoefficients: computed.totalCoefficients,
-      hasGrades: computed.hasGrades,
-      rank: rankEntry?.rank ?? 0,
-      classSize: classStudents.length,
-      attendance: {
-        present: count('present'),
-        absent: count('absent'),
-        late: count('retard'),
-        justified: count('justifie'),
-        total: records.length,
-        rate: attendanceRate(records),
-      },
-      teacherComment: teacherComment(computed.average, computed.hasGrades),
-      mainTeacher: mainTeacher ? `${mainTeacher.firstName} ${mainTeacher.lastName}` : '—',
-    });
+    assert(term, 404, 'Période introuvable.');
+    res.json(buildReportCard(db, student, term));
   }),
 );
-

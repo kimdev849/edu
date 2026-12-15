@@ -28,7 +28,10 @@ export type DisciplineType = 'incident' | 'sanction' | 'observation';
 
 export type DisciplineSeverity = 'faible' | 'moyenne' | 'elevee';
 
-export type GradeType = 'devoir' | 'composition';
+/** Type d'évaluation : « devoir » et « composition » historiques ou type configuré. */
+export type GradeType = string;
+
+export type PeriodKind = 'mois' | 'trimestre' | 'semestre' | 'personnalise';
 
 export type PermissionKey =
   | 'dashboard.view'
@@ -71,6 +74,13 @@ export interface Term {
   startDate: string;
   endDate: string;
   order: number;
+  kind?: PeriodKind;
+  cycle?: Cycle | null;
+  month?: string;
+  weight?: number;
+  closed?: boolean;
+  closedAt?: string;
+  closedBy?: string;
 }
 
 export interface Level {
@@ -89,6 +99,53 @@ export interface SchoolClass {
   room: string;
   capacity: number;
   tuitionFee: number;
+  serieId?: string | null;
+}
+
+export interface Serie {
+  id: string;
+  name: string;
+  levelIds: string[];
+}
+
+export interface SubjectCoefficient {
+  levelId: string;
+  serieId: string | null;
+  coefficient: number;
+}
+
+export interface EvaluationType {
+  id: string;
+  label: string;
+  weight: number;
+  cycles: Cycle[];
+  active: boolean;
+}
+
+export interface GradeExemption {
+  id: string;
+  studentId: string;
+  subjectId: string;
+  termId: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface AppreciationBand {
+  id: string;
+  min: number;
+  label: string;
+  comment: string;
+  decision: string;
+}
+
+export interface GradingSettings {
+  showRanking: boolean;
+  showClassAverage: boolean;
+  maxScore: number;
+  passThreshold: number;
+  yearlyRule: 'moyenne_des_periodes' | 'moyenne_generale';
+  appreciations: AppreciationBand[];
 }
 
 export interface Subject {
@@ -97,6 +154,7 @@ export interface Subject {
   code: string;
   coefficient: number;
   levelIds: string[];
+  coefficients?: SubjectCoefficient[];
 }
 
 export interface Grade {
@@ -108,6 +166,67 @@ export interface Grade {
   type: GradeType;
   score: number;
   date: string;
+}
+
+export interface ReportCardEvaluation {
+  typeId: string;
+  label: string;
+  weight: number;
+  score: number | null;
+}
+
+export interface ReportCardSubjectResult {
+  subject: Subject;
+  subjectId: string;
+  subjectName: string;
+  coefficient: number;
+  average: number | null;
+  hasGrades: boolean;
+  exempted: boolean;
+  evaluations: ReportCardEvaluation[];
+  weightedTotal: number | null;
+}
+
+export interface ReportCardData {
+  student: Student;
+  schoolClass: SchoolClass;
+  term: Term;
+  year: AcademicYear | null;
+  level: Level | null;
+  cycle: Cycle;
+  serie: Serie | null;
+  results: ReportCardSubjectResult[];
+  average: number;
+  totalCoefficients: number;
+  hasGrades: boolean;
+  rank: number;
+  classSize: number;
+  classAverage: number | null;
+  attendance: { present: number; absent: number; late: number; justified: number; total: number; rate: number };
+  teacherComment: string;
+  decision: string;
+  mention: string;
+  mainTeacher: string;
+  evaluationTypes: EvaluationType[];
+  settings: { showRanking: boolean; showClassAverage: boolean; maxScore: number; passThreshold: number };
+  annual: {
+    average: number | null;
+    hasGrades: boolean;
+    periods: Array<{ termId: string; name: string; average: number | null; hasGrades: boolean }>;
+  };
+  generatedAt: string;
+}
+
+export interface ReportCardSnapshot {
+  id: string;
+  studentId: string;
+  classId: string;
+  termId: string;
+  academicYearId: string | null;
+  createdAt: string;
+  createdBy: string;
+  reason: 'cloture' | 'validation';
+  data: ReportCardData;
 }
 
 // ---------------------------------------------------------------------------
@@ -496,7 +615,12 @@ export interface Database {
   terms: Term[];
   levels: Level[];
   classes: SchoolClass[];
+  series: Serie[];
   subjects: Subject[];
+  evaluationTypes: EvaluationType[];
+  gradeExemptions: GradeExemption[];
+  gradingSettings: GradingSettings;
+  reportCardSnapshots: ReportCardSnapshot[];
   students: Student[];
   staff: Staff[];
   users: UserAccount[];

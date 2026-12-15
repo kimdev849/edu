@@ -253,15 +253,18 @@ export function ClassFormModal({
   levels,
   years,
   staff,
+  series = [],
 }: BaseModalProps & {
   schoolClass: SchoolClass | null;
   levels: Level[];
   years: AcademicYear[];
   staff: StaffDirectoryEntry[];
+  series?: Array<{ id: string; name: string; levelIds: string[] }>;
 }) {
   const toast = useToast();
   const [name, setName] = useState('');
   const [levelId, setLevelId] = useState('');
+  const [serieId, setSerieId] = useState('');
   const [yearId, setYearId] = useState('');
   const [mainTeacherId, setMainTeacherId] = useState('');
   const [room, setRoom] = useState('');
@@ -273,6 +276,7 @@ export function ClassFormModal({
     if (!open) return;
     setName(schoolClass?.name ?? '');
     setLevelId(schoolClass?.levelId ?? levels[0]?.id ?? '');
+    setSerieId(schoolClass?.serieId ?? '');
     setYearId(schoolClass?.academicYearId ?? findCurrentAcademicYear(years)?.id ?? '');
     setMainTeacherId(schoolClass?.mainTeacherId ?? '');
     setRoom(schoolClass?.room ?? '');
@@ -281,6 +285,7 @@ export function ClassFormModal({
   }, [open, schoolClass, levels, years]);
 
   const selectedLevel = levels.find((level) => level.id === levelId);
+  const availableSeries = series.filter((serie) => serie.levelIds.includes(levelId));
   const classPresets = selectedLevel
     ? DEFAULT_CLASS_SECTIONS.map((section) => `${selectedLevel.name} ${section}`)
     : [];
@@ -296,6 +301,7 @@ export function ClassFormModal({
       const payload = {
         name: name.trim(),
         levelId,
+        serieId: serieId || null,
         academicYearId: yearId,
         mainTeacherId: mainTeacherId || null,
         room,
@@ -355,6 +361,19 @@ export function ClassFormModal({
               <option key={year.id} value={year.id}>{year.name}</option>
             ))}
           </Select>
+          {availableSeries.length > 0 ? (
+            <Select
+              label="Série (facultatif)"
+              value={serieId}
+              onChange={(event) => setSerieId(event.target.value)}
+              hint="Au lycée, la série détermine les coefficients appliqués aux matières."
+            >
+              <option value="">Aucune série</option>
+              {availableSeries.map((serie) => (
+                <option key={serie.id} value={serie.id}>Série {serie.name}</option>
+              ))}
+            </Select>
+          ) : null}
           <Select label="Professeur principal" value={mainTeacherId} onChange={(event) => setMainTeacherId(event.target.value)}>
             <option value="">Non assigné</option>
             {staff

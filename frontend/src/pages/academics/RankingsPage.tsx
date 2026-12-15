@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Award, Download, Eye, Medal, Trophy } from 'lucide-react';
 import type { SchoolClass, Term } from '@/types';
+import type { AcademicsOverview } from '@/services/academics.service';
 import type { RankedStudent } from '@/utils/calculations';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
@@ -12,35 +13,58 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { useDataVersion } from '@/hooks/useDataVersion';
 import { academicsService } from '@/services/academics.service';
-import { findCurrentAcademicYear } from '@/utils/academic';
+import {
+  cycleLabel,
+  cycleOfClass,
+  findCurrentAcademicYear,
+  periodsForClass,
+} from '@/utils/academic';
 import { exportToExcel } from '@/utils/excel';
 import { cn, formatDate, mention, mentionClass } from '@/utils/format';
 
 export function RankingsPage() {
   const version = useDataVersion();
-  const [classes, setClasses] = useState<SchoolClass[]>([]);
-  const [terms, setTerms] = useState<Term[]>([]);
+  const [overview, setOverview] = useState<AcademicsOverview | null>(null);
   const [classId, setClassId] = useState('');
   const [termId, setTermId] = useState('');
   const [ranking, setRanking] = useState<RankedStudent[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const classes: SchoolClass[] = overview?.classes ?? [];
+  const levels = overview?.levels ?? [];
+  const terms: Term[] = overview?.terms ?? [];
+  const showRanking = overview?.gradingSettings.showRanking ?? true;
+  const showClassAverage = overview?.gradingSettings.showClassAverage ?? true;
+
   useEffect(() => {
     let active = true;
-    academicsService.overview().then(async (data) => {
+    academicsService.overview().then((data) => {
       if (!active) return;
-      setClasses(data.classes);
+      setOverview(data);
       const activeYear = findCurrentAcademicYear(data.years);
-      const yearTerms = await academicsService.listTerms(activeYear?.id);
-      if (!active) return;
-      setTerms(yearTerms);
-      setClassId((current) => current || data.classes[0]?.id || '');
-      setTermId((current) => current || yearTerms[0]?.id || '');
+      const yearClasses = data.classes.filter((item) => !activeYear || item.academicYearId === activeYear.id);
+      setClassId((current) =>
+        yearClasses.some((item) => item.id === current) ? current : (yearClasses[0] ?? data.classes[0])?.id ?? '',
+      );
     });
     return () => {
       active = false;
     };
   }, [version]);
+
+  const selectedClass = classes.find((item) => item.id === classId);
+  const cycle = cycleOfClass(levels, selectedClass);
+  const periods = useMemo(
+    () => periodsForClass(terms, selectedClass, cycle),
+    [terms, selectedClass, cycle],
+  );
+
+  useEffect(() => {
+    setTermId((current) => {
+      if (periods.some((term) => term.id === current)) return current;
+      return periods[0]?.id ?? '';
+    });
+  }, [periods]);
 
   useEffect(() => {
     if (!classId || !termId) return;
@@ -59,7 +83,6 @@ export function RankingsPage() {
     };
   }, [classId, termId, version]);
 
-  const selectedClass = classes.find((item) => item.id === classId);
   const selectedTerm = terms.find((item) => item.id === termId);
 
   const stats = useMemo(() => {
@@ -158,19 +181,26 @@ export function RankingsPage() {
       <PageHeader
         eyebrow="Résultats"
         title="Classements"
-        subtitle="Classement des élèves par classe et par trimestre, calculé sur les moyennes pondérées."
+        subtitle="Classement des élèves par classe et par période, calculé sur les moyennes pondérées."
         actions={
-          <Button variant="outline" icon={<Download size={15} />} onClick={exportRanking} disabled={ranking.length === 0}>
+          <Button variant="outline" icon={<Download size={15} />} onClick={exportRanking} disabled={ranking.length === 0 || !showRanking}>
             Exporter Excel
           </Button>
         }
       />
 
+      {!showRanking ? (
+        <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Le classement est désactivé dans les règles pédagogiques. L’administration peut l’activer dans
+          « Règles pédagogiques ».
+        </div>
+      ) : null}
+
       <Card className="mb-5">
         <CardBody>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1.5 block text-xs font-medium text-slate-600">Classe</span>
+              <span className="mb-1.5 block text-xs font-medium text-slate-600">Classe ({cycleLabel(cycle)})</span>
               <select value={classId} onChange={(event) => setClassId(event.target.value)} className="h-9 w-full rounded-md border border-line bg-white px-3 text-[13px] text-slate-700 focus:border-royal-400 focus:outline-none focus:ring-2 focus:ring-royal-100">
                 <option value="">Sélectionner…</option>
                 {classes.map((item) => (
@@ -179,10 +209,10 @@ export function RankingsPage() {
               </select>
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-xs font-medium text-slate-600">Trimestre</span>
+              <span className="mb-1.5 block text-xs font-medium text-slate-600">{cycle === 'primaire' ? 'Mois' : 'Période'}</span>
               <select value={termId} onChange={(event) => setTermId(event.target.value)} className="h-9 w-full rounded-md border border-line bg-white px-3 text-[13px] text-slate-700 focus:border-royal-400 focus:outline-none focus:ring-2 focus:ring-royal-100">
                 <option value="">Sélectionner…</option>
-                {terms.map((item) => (
+                {periods.map((item) => (
                   <option key={item.id} value={item.id}>{item.name}</option>
                 ))}
               </select>
@@ -191,21 +221,23 @@ export function RankingsPage() {
         </CardBody>
       </Card>
 
-      {!loading && ranking.length === 0 ? (
+      {!showRanking ? null : !loading && ranking.length === 0 ? (
         <Card>
-          <EmptyState title="Aucun résultat" description="Aucune note n’est disponible pour cette classe et ce trimestre." icon={<Award size={20} />} />
+          <EmptyState title="Aucun résultat" description="Aucune note n’est disponible pour cette classe et cette période." icon={<Award size={20} />} />
         </Card>
       ) : (
         <div className="space-y-5">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-lg border border-line bg-white p-4 shadow-card">
-              <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Moyenne de la classe</p>
-              <p className="mt-1.5 text-[22px] font-semibold tracking-tight text-navy-900 tabular">
-                {stats.graded > 0 ? stats.average.toFixed(2) : '—'}
-                <span className="text-sm font-normal text-muted"> / 20</span>
-              </p>
-              <p className="mt-2 text-2xs text-slate-400">{stats.graded} élève(s) évalué(s)</p>
-            </div>
+            {showClassAverage ? (
+              <div className="rounded-lg border border-line bg-white p-4 shadow-card">
+                <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Moyenne de la classe</p>
+                <p className="mt-1.5 text-[22px] font-semibold tracking-tight text-navy-900 tabular">
+                  {stats.graded > 0 ? stats.average.toFixed(2) : '—'}
+                  <span className="text-sm font-normal text-muted"> / 20</span>
+                </p>
+                <p className="mt-2 text-2xs text-slate-400">{stats.graded} élève(s) évalué(s)</p>
+              </div>
+            ) : null}
             <div className="rounded-lg border border-line bg-white p-4 shadow-card">
               <p className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted">Meilleure moyenne</p>
               <p className="mt-1.5 text-[22px] font-semibold tracking-tight text-amber-700 tabular">{stats.graded > 0 ? stats.best.toFixed(2) : '—'}</p>

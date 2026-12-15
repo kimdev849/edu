@@ -12,6 +12,7 @@ const PAGE_TITLES: Array<[string, string]> = [
   ['/academics/grades', 'Notes'],
   ['/academics/rankings', 'Classements'],
   ['/academics/report-cards', 'Bulletins'],
+  ['/academics/rules', 'Règles pédagogiques'],
   ['/academics', 'Scolarité'],
   ['/attendance', 'Présences'],
   ['/timetable', 'Emploi du temps'],
