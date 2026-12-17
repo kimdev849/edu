@@ -60,7 +60,15 @@ interface NotificationItem {
   tone: 'danger' | 'warning' | 'info';
 }
 
-export function Topbar({ onMenu }: { onMenu: () => void }) {
+export function Topbar({
+  onMenu,
+  sidebarHidden = false,
+  onToggleSidebar,
+}: {
+  onMenu: () => void;
+  sidebarHidden?: boolean;
+  onToggleSidebar?: () => void;
+}) {
   const { user, logout, can } = useAuth();
   const { status, check } = useServerStatus();
   const toast = useToast();
@@ -270,6 +278,16 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
     <>
       <header className="sticky top-0 z-30 border-b border-line/80 bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/85 print:hidden">
       <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">
+        {sidebarHidden ? (
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            className="hidden rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 lg:flex"
+            aria-label="Afficher la navigation"
+          >
+            <Menu size={20} />
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={onMenu}

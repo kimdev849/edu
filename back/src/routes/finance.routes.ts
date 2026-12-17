@@ -426,6 +426,16 @@ financeRouter.delete(
       400,
       'Cette catégorie est utilisée par un tarif : désactivez-la plutôt.',
     );
+    assert(
+      !db.studentFees.some((fee) => fee.categoryId === req.params.id),
+      400,
+      'Cette catégorie est utilisée par des frais individuels : désactivez-la plutôt.',
+    );
+    assert(
+      !db.invoices.some((invoice) => invoice.categoryId === req.params.id),
+      400,
+      'Cette catégorie est utilisée par des factures : désactivez-la plutôt.',
+    );
     db.feeCategories = db.feeCategories.filter((item) => item.id !== req.params.id);
     await saveDb(db);
     res.status(204).end();

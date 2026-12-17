@@ -44,9 +44,8 @@ export interface NavGroup {
 }
 
 /**
- * Navigation principale, regroupée par métier pour que chaque utilisateur
- * trouve immédiatement sa rubrique. Les chemins restent ceux de l’application :
- * aucune route métier n’est remplacée.
+ * Navigation principale réorganisée par métier, sans supprimer de fonctionnalité.
+ * Les chemins restent ceux de l'application : aucune route métier n'est remplacée.
  */
 export const NAV_GROUPS: NavGroup[] = [
   {
@@ -62,7 +61,7 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    title: 'Élèves',
+    title: 'Scolarité',
     items: [
       {
         label: 'Élèves',
@@ -70,22 +69,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Users,
         permission: 'students.view',
       },
-    ],
-  },
-  {
-    title: 'Personnel',
-    items: [
       {
         label: 'Personnel',
         path: '/staff',
         icon: UserCog,
         permission: 'staff.view',
       },
-    ],
-  },
-  {
-    title: 'Vie académique',
-    items: [
       {
         label: 'Structure académique',
         path: '/academics',
@@ -116,87 +105,83 @@ export const NAV_GROUPS: NavGroup[] = [
             icon: CalendarRange,
             permission: 'academics.view',
           },
+          {
+            label: 'Emploi du temps',
+            path: '/timetable',
+            icon: CalendarDays,
+            permission: 'timetable.view',
+          },
         ],
       },
       {
-        label: 'Emploi du temps',
-        path: '/timetable',
-        icon: CalendarDays,
-        permission: 'timetable.view',
-      },
-      {
-        label: 'Discipline',
-        path: '/discipline',
-        icon: ShieldAlert,
-        permission: 'discipline.view',
-      },
-    ],
-  },
-  {
-    title: 'Notes',
-    items: [
-      {
-        label: 'Saisie simplifiée bulletins',
-        path: '/academics/bulletin-entry',
-        icon: ClipboardCheck,
-        permission: 'grades.manage',
-      },
-      {
-        label: 'Saisie des notes',
+        label: 'Pédagogie',
         path: '/academics/grades',
         icon: ClipboardCheck,
         permission: 'grades.manage',
-        end: true,
+        children: [
+          {
+            label: 'Saisie des notes',
+            path: '/academics/grades',
+            icon: ClipboardCheck,
+            permission: 'grades.manage',
+            end: true,
+          },
+          {
+            label: 'Saisie simplifiée bulletins',
+            path: '/academics/bulletin-entry',
+            icon: ClipboardCheck,
+            permission: 'grades.manage',
+          },
+          {
+            label: 'Règles pédagogiques',
+            path: '/academics/rules',
+            icon: SlidersHorizontal,
+            permission: 'academics.manage',
+          },
+          {
+            label: 'Coefficients par classe',
+            path: '/academics/coefficients',
+            icon: Layers,
+            permission: 'academics.view',
+          },
+          {
+            label: 'Bulletins scolaires',
+            path: '/academics/report-cards',
+            icon: FileText,
+            permission: 'academics.view',
+          },
+          {
+            label: 'Classements',
+            path: '/academics/rankings',
+            icon: Award,
+            permission: 'academics.view',
+          },
+        ],
       },
       {
-        label: 'Règles pédagogiques',
-        path: '/academics/rules',
-        icon: SlidersHorizontal,
-        permission: 'academics.manage',
-      },
-      {
-        label: 'Coefficients par classe',
-        path: '/academics/coefficients',
-        icon: Layers,
-        permission: 'academics.view',
-      },
-    ],
-  },
-  {
-    title: 'Bulletins',
-    items: [
-      {
-        label: 'Bulletins scolaires',
-        path: '/academics/report-cards',
-        icon: FileText,
-        permission: 'academics.view',
-      },
-    ],
-  },
-  {
-    title: 'Classements',
-    items: [
-      {
-        label: 'Classements',
-        path: '/academics/rankings',
-        icon: Award,
-        permission: 'academics.view',
-      },
-    ],
-  },
-  {
-    title: 'Présences',
-    items: [
-      {
-        label: 'Présences',
+        label: 'Vie scolaire',
         path: '/attendance',
         icon: Clock,
         permission: 'attendance.view',
+        children: [
+          {
+            label: 'Présences',
+            path: '/attendance',
+            icon: Clock,
+            permission: 'attendance.view',
+          },
+          {
+            label: 'Discipline',
+            path: '/discipline',
+            icon: ShieldAlert,
+            permission: 'discipline.view',
+          },
+        ],
       },
     ],
   },
   {
-    title: 'Finance',
+    title: 'Finances',
     items: [
       {
         label: 'Tableau de bord financier',
@@ -288,7 +273,7 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    title: 'Documents',
+    title: 'Gestion',
     items: [
       {
         label: 'Documents & impressions',
@@ -296,11 +281,6 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: FileText,
         permission: 'documents.view',
       },
-    ],
-  },
-  {
-    title: 'Paramètres',
-    items: [
       {
         label: 'Paramètres',
         path: '/settings',
@@ -349,4 +329,4 @@ export const NAV_GROUPS: NavGroup[] = [
       },
     ],
   },
-];
+];

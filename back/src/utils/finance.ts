@@ -1178,6 +1178,39 @@ type FinanceStore = Pick<
 export function migrateFinanceData(db: FinanceStore): void {
   const now = new Date().toISOString();
 
+  // Catégories de facturation par défaut disponibles pour chaque établissement.
+  const defaultCategories: Array<{ name: string; description: string; periodicity: FeePeriodicity; systemKind?: FeeKind }> = [
+    { name: 'Frais d’inscription', description: 'Montant payé par un nouvel élève lors de sa première inscription.', periodicity: 'unique', systemKind: 'inscription' },
+    { name: 'Frais de réinscription', description: 'Montant payé par un ancien élève pour une nouvelle année scolaire.', periodicity: 'unique', systemKind: 'reinscription' },
+    { name: 'Frais de scolarité', description: 'Écolage annuel de la classe.', periodicity: 'annuel', systemKind: 'scolarite' },
+    { name: 'Frais d’examen', description: 'Frais liés aux examens et évaluations.', periodicity: 'unique' },
+    { name: 'Frais de tenue', description: 'Frais d’uniforme et de tenue scolaire.', periodicity: 'unique' },
+    { name: 'Frais de transport', description: 'Frais de transport scolaire.', periodicity: 'mensuel' },
+    { name: 'Frais de fournitures', description: 'Frais de fournitures scolaires.', periodicity: 'unique' },
+    { name: 'Frais divers', description: 'Autres frais divers.', periodicity: 'unique' },
+  ];
+  for (const def of defaultCategories) {
+    const existing = db.feeCategories.find(
+      (category) =>
+        (def.systemKind && category.systemKind === def.systemKind) ||
+        category.name.trim().toLowerCase() === def.name.toLowerCase(),
+    );
+    if (!existing) {
+      db.feeCategories.push({
+        id: uid('cat'),
+        name: def.name,
+        description: def.description,
+        defaultPeriodicity: def.periodicity,
+        active: true,
+        createdAt: now,
+        ...(def.systemKind ? { systemKind: def.systemKind } : {}),
+      });
+    } else {
+      if (def.systemKind && !existing.systemKind) existing.systemKind = def.systemKind;
+      if (!existing.description) existing.description = def.description;
+    }
+  }
+
   if (
     db.feeStructures.length > 0 &&
     db.feeStructures.some((fee) => !fee.categoryId) &&

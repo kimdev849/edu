@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { WifiOff } from 'lucide-react';
-import { Sidebar } from '@/layouts/Sidebar';
+import { cn } from '@/utils/format';
+import { Sidebar, type SidebarMode } from '@/layouts/Sidebar';
 import { Topbar } from '@/layouts/Topbar';
 import { useServerStatus } from '@/hooks/useServerStatus';
 
@@ -38,6 +39,13 @@ const PAGE_TITLES: Array<[string, string]> = [
 
 export function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(() => {
+    const stored = typeof window !== 'undefined' ? window.localStorage.getItem('eduflow.sidebar.mode') : null;
+    return stored === 'collapsed' || stored === 'hidden' ? stored : 'expanded';
+  });
+  useEffect(() => {
+    if (typeof window !== 'undefined') window.localStorage.setItem('eduflow.sidebar.mode', sidebarMode);
+  }, [sidebarMode]);
   const { status } = useServerStatus();
   const location = useLocation();
 
@@ -59,9 +67,16 @@ export function AppLayout() {
 
   return (
     <div className="min-h-screen bg-surface">
-      <Sidebar mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
-      <div className="lg:pl-[268px]">
-        <Topbar onMenu={() => setMobileOpen(true)} />
+      <Sidebar mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} mode={sidebarMode} onModeChange={setSidebarMode} />
+      <div
+        className={cn(
+          'transition-[padding] duration-200',
+          sidebarMode === 'expanded' && 'lg:pl-[268px]',
+          sidebarMode === 'collapsed' && 'lg:pl-[72px]',
+          sidebarMode === 'hidden' && 'lg:pl-0',
+        )}
+      >
+        <Topbar onMenu={() => setMobileOpen(true)} onToggleSidebar={() => setSidebarMode(sidebarMode === 'hidden' ? 'expanded' : 'hidden')} sidebarHidden={sidebarMode === 'hidden'} />
         {status.mode === 'offline' ? (
           <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs font-medium text-rose-700 print:hidden sm:px-6 lg:px-8">
             <WifiOff size={14} />
