@@ -31,7 +31,6 @@ import { staffService, type StaffDirectoryEntry } from '@/services/staff.service
 import { studentsService } from '@/services/students.service';
 import {
   ClassFormModal,
-  LevelFormModal,
   SubjectFormModal,
   TermFormModal,
   YearFormModal,
@@ -74,8 +73,6 @@ export function AcademicsPage() {
   const [editingYear, setEditingYear] = useState<AcademicYear | null>(null);
   const [termModal, setTermModal] = useState(false);
   const [editingTerm, setEditingTerm] = useState<Term | null>(null);
-  const [levelModal, setLevelModal] = useState(false);
-  const [editingLevel, setEditingLevel] = useState<Level | null>(null);
   const [classModal, setClassModal] = useState(false);
   const [editingClass, setEditingClass] = useState<SchoolClass | null>(null);
   const [subjectModal, setSubjectModal] = useState(false);
@@ -128,10 +125,13 @@ export function AcademicsPage() {
   );
 
   const remove = async (entity: 'year' | 'term' | 'level' | 'class' | 'subject', id: string, label: string) => {
+    const isClass = entity === 'class';
     const confirmed = await confirm({
-      title: 'Confirmer la suppression',
-      message: `${label} sera définitivement supprimé. Cette action est impossible si des données y sont rattachées.`,
-      confirmLabel: 'Supprimer',
+      title: isClass ? 'Archiver la classe ?' : 'Confirmer la suppression',
+      message: isClass
+        ? `${label} sera archivée (inactive). Les élèves, notes, factures et paiements historiques restent conservés.`
+        : `${label} sera définitivement supprimé. Cette action est impossible si des données y sont rattachées.`,
+      confirmLabel: isClass ? 'Archiver' : 'Supprimer',
       danger: true,
     });
     if (!confirmed) return;
@@ -141,10 +141,24 @@ export function AcademicsPage() {
       if (entity === 'level') await academicsService.removeLevel(id);
       if (entity === 'class') await academicsService.removeClass(id);
       if (entity === 'subject') await academicsService.removeSubject(id);
-      toast.success('Suppression effectuée.');
+      toast.success(isClass ? 'Classe archivée.' : 'Suppression effectuée.');
       refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Suppression impossible.');
+      toast.error(error instanceof Error ? error.message : 'Opération impossible.');
+    }
+  };
+
+  const toggleLevel = async (level: Level) => {
+    try {
+      await academicsService.updateLevel(level.id, { active: level.active === false });
+      toast.success(
+        level.active === false
+          ? `Le niveau ${level.name} est activé.`
+          : `Le niveau ${level.name} est désactivé : il n’apparaît plus dans les classes et inscriptions, ses données sont conservées.`,
+      );
+      refresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Activation impossible.');
     }
   };
 
@@ -206,9 +220,24 @@ export function AcademicsPage() {
     },
     {
       key: 'tuition',
-      header: 'Scolarité',
+      header: 'Frais (inscription / réinscr. / scolarité)',
       align: 'right',
-      render: (schoolClass) => <span className="text-xs text-slate-600">{formatCurrency(schoolClass.tuitionFee)}</span>,
+      render: (schoolClass) => (
+        <div className="text-right text-[11px] leading-relaxed text-slate-600">
+          <p>{formatCurrency(schoolClass.registrationFee ?? 0)} / {formatCurrency(schoolClass.reRegistrationFee ?? 0)}</p>
+          <p className="font-semibold text-navy-900">{formatCurrency(schoolClass.tuitionFee)}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Statut',
+      align: 'center',
+      render: (schoolClass) => (
+        <Badge tone={schoolClass.archivedAt ? 'neutral' : schoolClass.active === false ? 'warning' : 'success'}>
+          {schoolClass.archivedAt ? 'Archivée' : schoolClass.active === false ? 'Inactive' : 'Active'}
+        </Badge>
+      ),
     },
     {
       key: 'actions',
@@ -220,9 +249,11 @@ export function AcademicsPage() {
             <button type="button" onClick={() => { setEditingClass(schoolClass); setClassModal(true); }} className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Modifier">
               <Pencil size={15} />
             </button>
-            <button type="button" onClick={() => void remove('class', schoolClass.id, `La classe ${schoolClass.name}`)} className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600" aria-label="Supprimer">
-              <Trash2 size={15} />
-            </button>
+            {!schoolClass.archivedAt ? (
+              <button type="button" onClick={() => void remove('class', schoolClass.id, `La classe ${schoolClass.name}`)} className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600" aria-label="Archiver" title="Archiver">
+                <Trash2 size={15} />
+              </button>
+            ) : null}
           </div>
         ) : null,
     },
@@ -297,6 +328,14 @@ export function AcademicsPage() {
     },
     { key: 'cycle', header: 'Cycle', render: (level) => <Badge tone="neutral">{CYCLE_LABELS[level.cycle]}</Badge> },
     {
+      key: 'status',
+      header: 'Statut',
+      align: 'center',
+      render: (level) => (
+        <Badge tone={level.active === false ? 'neutral' : 'success'}>{level.active === false ? 'Désactivé' : 'Actif'}</Badge>
+      ),
+    },
+    {
       key: 'classes',
       header: 'Classes',
       align: 'center',
@@ -314,14 +353,13 @@ export function AcademicsPage() {
       align: 'right',
       render: (level) =>
         canManage ? (
-          <div className="flex justify-end gap-1">
-            <button type="button" onClick={() => { setEditingLevel(level); setLevelModal(true); }} className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Modifier">
-              <Pencil size={15} />
-            </button>
-            <button type="button" onClick={() => void remove('level', level.id, `Le niveau ${level.name}`)} className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600" aria-label="Supprimer">
-              <Trash2 size={15} />
-            </button>
-          </div>
+          <Button
+            variant={level.active === false ? 'outline' : 'ghost'}
+            size="sm"
+            onClick={() => void toggleLevel(level)}
+          >
+            {level.active === false ? 'Activer' : 'Désactiver'}
+          </Button>
         ) : null,
     },
   ];
@@ -386,17 +424,16 @@ export function AcademicsPage() {
             <Button variant="outline" icon={<RefreshCw size={15} className={loading ? 'animate-spin' : ''} />} onClick={refresh}>
               Actualiser
             </Button>
-            {canManage ? (
+            {canManage && tab !== 'levels' ? (
               <Button
                 icon={<Plus size={15} />}
                 onClick={() => {
                   if (tab === 'subjects') { setEditingSubject(null); setSubjectModal(true); }
-                  else if (tab === 'levels') { setEditingLevel(null); setLevelModal(true); }
                   else if (tab === 'years') { setEditingTerm(null); setTermModal(true); }
                   else { setEditingClass(null); setClassModal(true); }
                 }}
               >
-                {tab === 'subjects' ? 'Nouvelle matière' : tab === 'levels' ? 'Nouveau niveau' : tab === 'years' ? 'Nouveau trimestre' : 'Nouvelle classe'}
+                {tab === 'subjects' ? 'Nouvelle matière' : tab === 'years' ? 'Nouveau trimestre' : 'Nouvelle classe'}
               </Button>
             ) : null}
           </>
@@ -419,9 +456,9 @@ export function AcademicsPage() {
           tone="violet"
         />
         <StatCard
-          label="Niveaux"
-          value={formatNumber(levels.length)}
-          hint="du primaire au lycée"
+          label="Niveaux actifs"
+          value={formatNumber(levels.filter((level) => level.active !== false).length)}
+          hint={`${levels.length} prédéfinis`}
           icon={<Layers size={16} />}
           tone="emerald"
         />
@@ -443,8 +480,8 @@ export function AcademicsPage() {
                 <div>
                   <h3 className="text-sm font-semibold text-navy-900">Classes de l’année</h3>
                   <p className="text-[11px] text-slate-400">
-                    Une classe est un groupe d’élèves d’un niveau donné pour une année scolaire (ex. 6ème A).
-                    Effectifs, professeurs principaux et frais de scolarité.
+                    Une classe est créée par le directeur pour un niveau actif et une année scolaire (ex. CP1, 6ème A).
+                    Son paramétrage définit les frais d’inscription, de réinscription et de scolarité.
                   </p>
                 </div>
                 <select
@@ -484,10 +521,11 @@ export function AcademicsPage() {
         {tab === 'levels' ? (
           <>
             <CardBody className="border-b border-slate-100">
-              <h3 className="text-sm font-semibold text-navy-900">Niveaux du cursus</h3>
+              <h3 className="text-sm font-semibold text-navy-900">Niveaux prédéfinis</h3>
               <p className="text-[11px] text-slate-400">
-                Un niveau est une étape du cursus (CP1, 6ème, Terminale). Il ne contient pas d’élèves : les
-                classes d’une année scolaire s’y rattachent.
+                Les niveaux sont fournis par EDUFLOW et ne se créent pas. Activez ceux que votre
+                établissement propose ou désactivez les autres : un niveau désactivé n’apparaît plus
+                dans la création des classes et les inscriptions, sans supprimer les données existantes.
               </p>
             </CardBody>
             <DataTable
@@ -598,9 +636,8 @@ export function AcademicsPage() {
         ) : null}
       </Card>
 
-      <YearFormModal open={yearModal} onClose={() => setYearModal(false)} onSaved={refresh} year={editingYear} />
+      <YearFormModal open={yearModal} onClose={() => setYearModal(false)} onSaved={refresh} year={editingYear} years={years} classes={classes} />
       <TermFormModal open={termModal} onClose={() => setTermModal(false)} onSaved={refresh} term={editingTerm} years={years} />
-      <LevelFormModal open={levelModal} onClose={() => setLevelModal(false)} onSaved={refresh} level={editingLevel} />
       <ClassFormModal
         open={classModal}
         onClose={() => setClassModal(false)}
@@ -610,6 +647,7 @@ export function AcademicsPage() {
         years={years}
         staff={staff}
         series={overview?.series ?? []}
+        subjects={subjects}
       />
       <SubjectFormModal open={subjectModal} onClose={() => setSubjectModal(false)} onSaved={refresh} subject={editingSubject} levels={levels} />
     </>

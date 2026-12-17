@@ -49,6 +49,7 @@ interface FormState {
   mandatory: boolean;
   active: boolean;
   applyToUnpaid: boolean;
+  reason: string;
 }
 
 const DEFAULT_INSTALLMENTS: Record<FeePeriodicity, number> = {
@@ -94,6 +95,7 @@ export function FeeModal({
     mandatory: false,
     active: true,
     applyToUnpaid: false,
+    reason: '',
   });
   const [saving, setSaving] = useState(false);
 
@@ -114,6 +116,7 @@ export function FeeModal({
         mandatory: editing.mandatory,
         active: 'active' in editing ? editing.active : true,
         applyToUnpaid: false,
+        reason: '',
       });
     } else {
       setForm({
@@ -130,6 +133,7 @@ export function FeeModal({
         mandatory: false,
         active: true,
         applyToUnpaid: false,
+        reason: '',
       });
     }
   }, [open, editing, selectableCategories, years, defaultStudentId, defaultYearId]);
@@ -161,6 +165,16 @@ export function FeeModal({
     }
     if (!(Number(form.amount) > 0)) {
       toast.error('Le montant doit être supérieur à zéro.');
+      return;
+    }
+    if (
+      kind === 'individual' &&
+      editing &&
+      'studentId' in editing &&
+      Number(form.amount) !== editing.amount &&
+      !form.reason.trim()
+    ) {
+      toast.error('La justification de l’ajustement exceptionnel est obligatoire.');
       return;
     }
     setSaving(true);
@@ -204,6 +218,7 @@ export function FeeModal({
           await studentFeesService.update(editing.id, {
             ...payload,
             applyToUnpaid: form.applyToUnpaid,
+            reason: form.reason.trim() || undefined,
           });
         } else {
           await studentFeesService.create({ ...payload, generate: true });
@@ -403,6 +418,16 @@ export function FeeModal({
             <option value="actif">Actif</option>
             <option value="inactif">Inactif</option>
           </Select>
+        ) : null}
+
+        {editing && kind === 'individual' && 'studentId' in editing ? (
+          <Input
+            label="Justification de l’ajustement (obligatoire si le montant change)"
+            fieldClassName="sm:col-span-2"
+            value={form.reason}
+            onChange={(event) => setForm((current) => ({ ...current, reason: event.target.value }))}
+            placeholder="Ex. Décision de la direction, situation sociale exceptionnelle…"
+          />
         ) : null}
 
         {editing ? (

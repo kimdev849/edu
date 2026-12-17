@@ -40,9 +40,12 @@ interface SubjectSeed {
   cycles: Cycle[];
 }
 
-const ALL_CYCLES: Cycle[] = ['primaire', 'college', 'lycee'];
+const ALL_CYCLES: Cycle[] = ['maternelle', 'primaire', 'college', 'lycee'];
 
 export const DEFAULT_LEVELS: LevelSeed[] = [
+  { name: 'Petite Section', cycle: 'maternelle' },
+  { name: 'Moyenne Section', cycle: 'maternelle' },
+  { name: 'Grande Section', cycle: 'maternelle' },
   { name: 'CP1', cycle: 'primaire' },
   { name: 'CP2', cycle: 'primaire' },
   { name: 'CE1', cycle: 'primaire' },
@@ -218,6 +221,8 @@ export function createDefaultAcademicSetup(): AcademicSetup {
     name: seed.name,
     cycle: seed.cycle,
     order: index + 1,
+    active: true,
+    preset: true,
   }));
 
   const subjects: Subject[] = DEFAULT_SUBJECTS.map((seed) => ({
@@ -236,7 +241,10 @@ export function createDefaultAcademicSetup(): AcademicSetup {
     mainTeacherId: null,
     room: '',
     capacity: 30,
+    registrationFee: 0,
+    reRegistrationFee: 0,
     tuitionFee: 0,
+    active: true,
   }));
 
   return {

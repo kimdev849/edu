@@ -53,6 +53,7 @@ function emptySchoolData(): SchoolData {
     gradeExemptions: [],
     gradingSettings: createDefaultGradingSettings(),
     reportCardSnapshots: [],
+    reportCardCoefficients: [],
     students: [],
     staff: [],
     grades: [],
@@ -86,6 +87,7 @@ const SCHOOL_DATA_KEYS: Array<keyof SchoolData> = [
   'evaluationTypes',
   'gradeExemptions',
   'reportCardSnapshots',
+  'reportCardCoefficients',
   'students',
   'staff',
   'grades',
@@ -143,6 +145,20 @@ function normalizeSchoolData(value: unknown): SchoolData {
     data.evaluationTypes = createDefaultEvaluationTypes();
   }
   data.gradingSettings = mergeGradingSettings(source.gradingSettings);
+  // Niveaux prédéfinis : activation/désactivation sans suppression des données.
+  data.levels = data.levels.map((level) => ({
+    ...level,
+    active: level.active !== false,
+    preset: level.preset ?? true,
+  }));
+  // Classes : tarifs distincts et statut actif/historique.
+  data.classes = data.classes.map((schoolClass) => ({
+    ...schoolClass,
+    registrationFee: Math.max(0, Math.round(Number(schoolClass.registrationFee) || 0)),
+    reRegistrationFee: Math.max(0, Math.round(Number(schoolClass.reRegistrationFee) || 0)),
+    tuitionFee: Math.max(0, Math.round(Number(schoolClass.tuitionFee) || 0)),
+    active: schoolClass.active !== false,
+  }));
   migrateFinanceData(data);
   // Coefficients historiques : la classe est facultative (rétrocompatibilité).
   data.subjects = data.subjects.map((subject) => ({

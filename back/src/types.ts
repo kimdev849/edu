@@ -7,7 +7,7 @@ export type Role = 'superadmin' | 'admin' | 'director' | 'secretary' | 'accounta
 
 export type Gender = 'M' | 'F';
 
-export type Cycle = 'primaire' | 'college' | 'lycee';
+export type Cycle = 'maternelle' | 'primaire' | 'college' | 'lycee';
 
 export type StudentStatus = 'actif' | 'inactif' | 'transfere' | 'diplome';
 
@@ -22,7 +22,7 @@ export type StaffRole =
 
 export type AttendanceStatus = 'present' | 'absent' | 'retard' | 'justifie';
 
-export type PaymentMethod = 'espece' | 'mobile' | 'virement' | 'cheque' | 'autre';
+export type PaymentMethod = 'espece' | 'mtn_momo' | 'airtel_money' | 'mobile' | 'virement' | 'cheque' | 'autre';
 
 export type DisciplineType = 'incident' | 'sanction' | 'observation';
 
@@ -97,6 +97,10 @@ export interface Level {
   name: string;
   cycle: Cycle;
   order: number;
+  /** Niveau actif : seuls les niveaux actifs sont proposés aux classes et inscriptions. */
+  active: boolean;
+  /** Niveau prédéfini par EDUFLOW (non créé par le directeur). */
+  preset?: boolean;
 }
 
 export interface SchoolClass {
@@ -106,10 +110,22 @@ export interface SchoolClass {
   academicYearId: string;
   mainTeacherId: string | null;
   room: string;
+  /** Effectif maximal, facultatif (0 = non défini). */
   capacity: number;
+  /** Frais d'inscription applicables à un nouvel élève de cette classe. */
+  registrationFee: number;
+  /** Frais de réinscription applicables à un ancien élève de cette classe. */
+  reRegistrationFee: number;
+  /** Frais de scolarité annuels de la classe. */
   tuitionFee: number;
+  /** Statut actif ou inactif de la classe. */
+  active: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
   /** Série (lycée) ou section ; facultatif. */
   serieId?: string | null;
+  /** Matières enseignées dans cette classe (coefficients définis par classe). */
+  subjectIds?: string[];
 }
 
 /** Série ou section d'un niveau (ex. séries A, C, D au lycée). */
@@ -221,7 +237,21 @@ export interface ReportCardSnapshot {
   reopenedAt?: string;
   reopenedBy?: string;
   reopenReason?: string;
+  /** Publication du bulletin validé (statut Brouillon / Validé / Publié). */
+  publishedAt?: string;
+  publishedBy?: string;
   data: ReportCardData;
+}
+
+/** Coefficient spécifique à un bulletin (élève + période + matière), sans modifier le coefficient par défaut. */
+export interface ReportCardCoefficientOverride {
+  id: string;
+  studentId: string;
+  termId: string;
+  subjectId: string;
+  coefficient: number;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface ReportCardEvaluation {
@@ -256,6 +286,10 @@ export interface ReportCardData {
   average: number;
   totalCoefficients: number;
   hasGrades: boolean;
+  /** Nombre de matières de la classe sans note (hors dispense). */
+  missingSubjects?: number;
+  /** Toutes les matières de la classe sont évaluées : moyenne et rang définitifs. */
+  complete?: boolean;
   rank: number;
   classSize: number;
   classAverage: number | null;
@@ -376,6 +410,9 @@ export interface AttendanceRecord {
 
 export type FeePeriodicity = 'unique' | 'mensuel' | 'trimestriel' | 'annuel';
 
+/** Nature d'un frais : inscription, réinscription, scolarité ou autre. */
+export type FeeKind = 'inscription' | 'reinscription' | 'scolarite' | 'autre';
+
 export type InvoiceLifecycle = 'brouillon' | 'emise' | 'annulee';
 
 export type ComputedInvoiceStatus =
@@ -394,6 +431,8 @@ export interface FeeCategory {
   defaultPeriodicity: FeePeriodicity;
   active: boolean;
   createdAt: string;
+  /** Pour les catégories système générées par le paramétrage des classes. */
+  systemKind?: FeeKind;
 }
 
 /**
@@ -414,6 +453,8 @@ export interface FeeStructure {
   mandatory: boolean;
   active: boolean;
   createdAt: string;
+  /** Nature du frais ; absent pour les anciens tarifs génériques. */
+  feeKind?: FeeKind;
 }
 
 /** Tarification individuelle d'un élève pour une année scolaire (instantané). */
@@ -432,6 +473,13 @@ export interface StudentFee {
   createdAt: string;
   updatedAt: string;
   updatedBy: string;
+  feeKind?: FeeKind;
+  /** Montant initial avant ajustement exceptionnel. */
+  originalAmount?: number;
+  overrideReason?: string;
+  overrideBy?: string;
+  overrideAt?: string;
+  overrideHistory?: Array<{ date: string; actor: string; fromAmount: number; toAmount: number; reason: string }>;
 }
 
 /** Réduction, bourse ou exonération accordée à un élève. */
@@ -551,6 +599,8 @@ export interface Invoice {
   /** Montant net réellement dû. */
   amount: number;
   periodicity: FeePeriodicity;
+  /** Nature du frais facturé (inscription, réinscription, scolarité, autre). */
+  feeKind?: FeeKind;
   periodLabel: string;
   /** Clé de déduplication (frais + période). */
   periodKey: string;
@@ -737,6 +787,7 @@ export interface Database {
   gradeExemptions: GradeExemption[];
   gradingSettings: GradingSettings;
   reportCardSnapshots: ReportCardSnapshot[];
+  reportCardCoefficients: ReportCardCoefficientOverride[];
   students: Student[];
   staff: Staff[];
   users: UserAccount[];

@@ -86,7 +86,14 @@ export function GradesPage() {
   );
   const selectedTerm = terms.find((term) => term.id === termId);
   const availableSubjects = useMemo(
-    () => subjects.filter((subject) => selectedClass && subject.levelIds.includes(selectedClass.levelId)),
+    () =>
+      subjects.filter((subject) => {
+        if (!selectedClass) return false;
+        if (Array.isArray(selectedClass.subjectIds) && selectedClass.subjectIds.length > 0) {
+          return selectedClass.subjectIds.includes(subject.id);
+        }
+        return subject.levelIds.includes(selectedClass.levelId);
+      }),
     [subjects, selectedClass],
   );
   const evaluationTypes = useMemo(
@@ -95,7 +102,9 @@ export function GradesPage() {
   );
   const subject = subjects.find((item) => item.id === subjectId);
   const coefficient =
-    subject && selectedClass ? resolveCoefficient(subject, selectedClass.levelId, selectedClass.serieId ?? null) : null;
+    subject && selectedClass
+      ? resolveCoefficient(subject, selectedClass.levelId, selectedClass.serieId ?? null, selectedClass.id)
+      : null;
 
   // La période et la matière restent valides lorsque la classe change.
   useEffect(() => {
@@ -409,7 +418,7 @@ export function GradesPage() {
                   <option key={item.id} value={item.id}>
                     {item.name}
                     {selectedClass
-                      ? ` (coef. ${resolveCoefficient(item, selectedClass.levelId, selectedClass.serieId ?? null)})`
+                      ? ` (coef. ${resolveCoefficient(item, selectedClass.levelId, selectedClass.serieId ?? null, selectedClass.id)})`
                       : ''}
                   </option>
                 ))}

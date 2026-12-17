@@ -110,7 +110,7 @@ studentsRouter.post(
       db.students.push(student);
       created += 1;
       if (activeYear) {
-        generatedInvoices += enrollStudentFinances(db, student, activeYear.id, actor).invoices;
+        generatedInvoices += enrollStudentFinances(db, student, activeYear.id, actor, 'inscription').invoices;
       }
     });
 
@@ -159,6 +159,13 @@ studentsRouter.post(
 
     const db = getDb();
     const result = runTransaction(db, (draft) => {
+      if (studentInput.classId) {
+        const schoolClass = draft.classes.find((item) => item.id === studentInput.classId);
+        assert(schoolClass, 400, 'Classe introuvable.');
+        assert(schoolClass.active !== false, 400, 'Cette classe est inactive : sélectionnez une classe active.');
+        const level = draft.levels.find((item) => item.id === schoolClass.levelId);
+        assert(level && level.active !== false, 400, 'Le niveau de cette classe est désactivé pour l’établissement.');
+      }
       const student: Student = {
         ...defaultStudentFields(),
         ...studentInput,
@@ -180,6 +187,7 @@ studentsRouter.post(
       let finances = { fees: 0, invoices: 0, discounts: [] as unknown[], payment: null as unknown, plan: null as unknown };
       if (year) {
         const options: EnrollmentFinanceOptions = {
+          enrollmentKind: 'inscription',
           initialPayment: enrollment?.initialPayment,
           discounts: enrollment?.discounts,
           plan: enrollment?.plan,
@@ -312,40 +320,58 @@ studentsRouter.post(
   '/:id/re-enroll',
   requirePermission('students.manage'),
   asyncHandler(async (req, res) => {
-    const input = (req.body ?? {}) as {
+    const input = (req.body ?? {}) as EnrollmentFinanceOptions & {
       academicYearId?: string;
       classId?: string;
     };
     assert(typeof input.academicYearId === 'string' && input.academicYearId, 400, 'L’année scolaire est obligatoire.');
     const db = getDb();
-    const student = db.students.find((item) => item.id === req.params.id);
-    assert(student, 404, 'Élève introuvable.');
-    const year = db.academicYears.find((item) => item.id === input.academicYearId);
-    assert(year, 404, 'Année scolaire introuvable.');
-    const previousClass = db.classes.find((item) => item.id === student.classId);
-    const nextClassId = input.classId ?? student.classId;
-    if (nextClassId) {
-      assert(db.classes.some((item) => item.id === nextClassId), 400, 'Classe de destination introuvable.');
-    }
+    const result = runTransaction(db, (draft) => {
+      const student = draft.students.find((item) => item.id === req.params.id);
+      assert(student, 404, 'Élève introuvable.');
+      const year = draft.academicYears.find((item) => item.id === input.academicYearId);
+      assert(year, 404, 'Année scolaire introuvable.');
+      const previousClass = draft.classes.find((item) => item.id === student.classId);
+      const nextClassId = input.classId ?? student.classId;
+      if (nextClassId) {
+        const nextClass = draft.classes.find((item) => item.id === nextClassId);
+        assert(nextClass, 400, 'Classe de destination introuvable.');
+        assert(nextClass.active !== false, 400, 'Cette classe est inactive : sélectionnez une classe active.');
+        const level = draft.levels.find((item) => item.id === nextClass.levelId);
+        assert(level && level.active !== false, 400, 'Le niveau de cette classe est désactivé pour l’établissement.');
+      }
 
-    student.history.push({
-      academicYear: year.name,
-      className: previousClass?.name ?? '—',
-      average: null,
-      decision: 'Réinscription',
-    });
-    student.classId = nextClassId ?? null;
-    student.status = 'actif';
-    if (!student.enrollmentDate) student.enrollmentDate = todayIso();
+      student.history.push({
+        academicYear: year.name,
+        className: previousClass?.name ?? '—',
+        average: null,
+        decision: 'Réinscription',
+      });
+      student.classId = nextClassId ?? null;
+      student.status = 'actif';
+      if (!student.enrollmentDate) student.enrollmentDate = todayIso();
 
-    const finances = enrollStudentFinances(db, student, year.id, currentUser(res).name);
-    logActivity(db, {
-      type: 'student',
-      title: 'Réinscription',
-      description: `${student.firstName} ${student.lastName} réinscrit(e) en ${year.name} — ${finances.invoices} facture(s) générée(s)`,
-      actor: currentUser(res).name,
+      const finances = applyEnrollmentFinances(draft, student, year.id, currentUser(res).name, {
+        enrollmentKind: 'reinscription',
+        initialPayment: input.initialPayment,
+        discounts: input.discounts,
+        plan: input.plan,
+        overridePolicyReason: input.overridePolicyReason,
+      });
+      logActivity(draft, {
+        type: 'student',
+        title: 'Réinscription',
+        description: `${student.firstName} ${student.lastName} réinscrit(e) en ${year.name} — ${finances.invoices} facture(s) générée(s) (réinscription et scolarité)`,
+        actor: currentUser(res).name,
+      });
+      return { student, finances };
     });
     await saveDb(db);
-    res.json({ student, fees: finances.fees, invoices: finances.invoices });
+    res.json({
+      student: result.student,
+      fees: result.finances.fees,
+      invoices: result.finances.invoices,
+      enrollment: result.finances,
+    });
   }),
 );

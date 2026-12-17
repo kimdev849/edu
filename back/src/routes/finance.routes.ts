@@ -41,6 +41,7 @@ import {
   installmentCount,
   invoicePaidAmount,
   logFinancialActivity,
+  normalizeFeeKind,
   normalizePaymentMethod,
   normalizePaymentPolicy,
   normalizePeriodicity,
@@ -478,6 +479,9 @@ function normalizeFeeStructure(
     mandatory: input.mandatory ?? fallback?.mandatory ?? true,
     active: input.active ?? fallback?.active ?? true,
     createdAt: fallback?.createdAt ?? new Date().toISOString(),
+    ...(input.feeKind !== undefined || fallback?.feeKind !== undefined
+      ? { feeKind: normalizeFeeKind(input.feeKind ?? fallback?.feeKind) }
+      : {}),
   };
 }
 
@@ -618,6 +622,8 @@ financeRouter.post(
       createdAt: now,
       updatedAt: now,
       updatedBy: currentUser(res).name,
+      feeKind: input.feeKind ? normalizeFeeKind(input.feeKind) : 'autre',
+      originalAmount: amount,
     };
     db.studentFees.push(fee);
     const created = input.generate === false
@@ -647,7 +653,7 @@ financeRouter.put(
     const db = getDb();
     const fee = db.studentFees.find((item) => item.id === req.params.id);
     assert(fee, 404, 'Tarif individuel introuvable.');
-    const input = (req.body ?? {}) as Partial<StudentFee> & { applyToUnpaid?: boolean };
+    const input = (req.body ?? {}) as Partial<StudentFee> & { applyToUnpaid?: boolean; reason?: string };
     if (typeof input.label === 'string' && input.label.trim()) fee.label = input.label.trim();
     if (input.categoryId) {
       assert(
@@ -657,7 +663,39 @@ financeRouter.put(
       );
       fee.categoryId = input.categoryId;
     }
-    if (input.amount !== undefined) fee.amount = requirePositiveAmount(input.amount, 'Le montant');
+    const previousAmount = fee.amount;
+    if (input.amount !== undefined) {
+      const nextAmount = requirePositiveAmount(input.amount, 'Le montant');
+      if (nextAmount !== previousAmount) {
+        const reason = input.reason?.trim() ?? '';
+        assert(reason, 400, 'La justification de l’ajustement exceptionnel est obligatoire.');
+        fee.amount = nextAmount;
+        fee.originalAmount = fee.originalAmount ?? previousAmount;
+        fee.overrideReason = reason;
+        fee.overrideBy = currentUser(res).name;
+        fee.overrideAt = new Date().toISOString();
+        fee.overrideHistory = [
+          ...(fee.overrideHistory ?? []),
+          {
+            date: fee.overrideAt,
+            actor: currentUser(res).name,
+            fromAmount: previousAmount,
+            toAmount: nextAmount,
+            reason,
+          },
+        ];
+        logFinancialActivity(db, {
+          type: 'ajustement',
+          title: 'Tarif individuel ajusté exceptionnellement',
+          description: `${fee.label} — ${previousAmount.toLocaleString('fr-FR')} → ${nextAmount.toLocaleString('fr-FR')} FCFA — motif : ${reason}`,
+          amount: nextAmount - previousAmount,
+          actor: currentUser(res).name,
+          studentId: fee.studentId,
+          invoiceId: null,
+          paymentId: null,
+        });
+      }
+    }
     if (input.periodicity) fee.periodicity = normalizePeriodicity(input.periodicity);
     fee.installments = installmentCount(fee.periodicity, input.installments ?? fee.installments);
     if (input.firstDueDate) fee.firstDueDate = input.firstDueDate;
@@ -980,6 +1018,7 @@ financeRouter.post(
       payerName?: string;
       transactionRef?: string;
       idempotencyKey?: string;
+      feeKind?: string;
       overpaymentReason?: string;
     };
     const payment = runTransaction(db, (draft) =>
@@ -997,6 +1036,7 @@ financeRouter.post(
           payerName: input.payerName,
           transactionRef: input.transactionRef,
           idempotencyKey: input.idempotencyKey,
+          ...(input.feeKind ? { feeKind: normalizeFeeKind(input.feeKind) } : {}),
           overpaymentReason: input.overpaymentReason,
         },
         currentUser(res).name,
@@ -1004,7 +1044,17 @@ financeRouter.post(
     );
     await saveDb(db);
     const row = buildPaymentRows(db, {}).find((item) => item.id === payment.id);
-    res.status(201).json({ ...row, impact: paymentImpact(db, payment.studentId) });
+    const yearId = db.invoices.find((invoice) => invoice.id === payment.invoiceId)?.academicYearId;
+    const summary = studentAccountSummary(db, payment.studentId, yearId);
+    const year = db.academicYears.find((item) => item.id === yearId);
+    res.status(201).json({
+      ...row,
+      impact: paymentImpact(db, payment.studentId, yearId, payment.amount),
+      paidBefore: Math.max(0, summary.paid - payment.amount),
+      remainingBalance: summary.balance,
+      totalDue: summary.invoiced,
+      yearName: year?.name ?? '—',
+    });
   }),
 );
 
@@ -1042,13 +1092,16 @@ financeRouter.get(
     const student = db.students.find((item) => item.id === payment.studentId);
     const yearId = db.invoices.find((invoice) => invoice.id === payment.invoiceId)?.academicYearId;
     const year = db.academicYears.find((item) => item.id === yearId);
+    const summary = studentAccountSummary(db, payment.studentId, yearId);
     res.json({
       payment,
       student,
       yearName: year?.name ?? '—',
       school: db.settings,
       allocations: payment.allocationsDetailed,
-      remainingBalance: studentAccountSummary(db, payment.studentId, yearId).balance,
+      remainingBalance: summary.balance,
+      paidBefore: Math.max(0, summary.paid - payment.amount),
+      totalDue: summary.invoiced,
       cancelled: payment.status === 'annule',
       cancelReason: payment.cancelReason ?? '',
     });
@@ -1568,7 +1621,15 @@ financeRouter.get(
         payment.date <= to,
     );
     const expenses = db.expenses.filter((expense) => expense.date >= from && expense.date <= to);
-    const byMethod = { espece: 0, mobile: 0, virement: 0, cheque: 0, autre: 0 };
+    const byMethod: Record<PaymentMethod, number> = {
+      espece: 0,
+      mtn_momo: 0,
+      airtel_money: 0,
+      mobile: 0,
+      virement: 0,
+      cheque: 0,
+      autre: 0,
+    };
     payments.forEach((payment) => {
       byMethod[payment.method] += payment.amount;
     });
@@ -1799,6 +1860,7 @@ paymentsRouter.post(
       method?: PaymentMethod;
       date?: string;
       note?: string;
+      feeKind?: string;
       allocations?: Array<{ invoiceId: string; amount: number }>;
     };
     const payment = recordPayment(
@@ -1810,6 +1872,7 @@ paymentsRouter.post(
         date: input.date,
         note: input.note,
         invoiceId: input.invoiceId,
+        ...(input.feeKind ? { feeKind: normalizeFeeKind(input.feeKind) } : {}),
         allocations: input.allocations,
       },
       currentUser(res).name,
@@ -2011,7 +2074,11 @@ financeRouter.get(
     assert(classId, 400, 'La classe est obligatoire.');
     const year = yearOf(db, yearParam(req.query.academicYearId));
     assert(year, 400, 'L’année scolaire est obligatoire.');
-    res.json(computeEnrollmentPreview(db, classId, year.id, q(req.query.studentId)));
+    const requestedKind = q(req.query.enrollmentKind);
+    const enrollmentKind = requestedKind === 'reinscription' || requestedKind === 'inscription' || requestedKind === 'all'
+      ? requestedKind
+      : 'inscription';
+    res.json(computeEnrollmentPreview(db, classId, year.id, q(req.query.studentId), enrollmentKind));
   }),
 );
 
@@ -2028,6 +2095,7 @@ financeRouter.post(
       academicYearId?: string;
       label?: string;
       note?: string;
+      feeKind?: string;
       installments?: Array<{ amount?: number; dueDate?: string; label?: string }>;
     };
     const year = yearOf(db, input.academicYearId);
@@ -2045,6 +2113,7 @@ financeRouter.post(
           })),
           label: input.label,
           note: input.note,
+          ...(input.feeKind ? { feeKind: normalizeFeeKind(input.feeKind) } : {}),
         },
         currentUser(res).name,
       );

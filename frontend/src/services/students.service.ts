@@ -12,6 +12,7 @@ export interface StudentFilters {
 
 export interface StudentEnrollmentPayload {
   academicYearId?: string;
+  enrollmentKind?: 'inscription' | 'reinscription';
   initialPayment?: {
     amount: number;
     method?: string;
@@ -19,6 +20,9 @@ export interface StudentEnrollmentPayload {
     date?: string;
     payerName?: string;
     transactionRef?: string;
+    feeKind?: 'inscription' | 'reinscription' | 'scolarite' | 'autre';
+    idempotencyKey?: string;
+    overpaymentReason?: string;
   };
   discounts?: Array<{
     type: 'pourcentage' | 'montant' | 'bourse' | 'exoneration';
@@ -258,7 +262,7 @@ export const studentsService = remoteFirst(remoteStudentsService, localStudentsS
 /** Réinscrit un élève dans une année et génère sa facturation (serveur uniquement). */
 export async function reEnrollStudent(
   id: string,
-  input: { academicYearId: string; classId?: string | null },
+  input: StudentEnrollmentPayload & { academicYearId: string; classId?: string | null },
 ): Promise<{ student: Student; fees: number; invoices: number }> {
   return apiMutate<{ student: Student; fees: number; invoices: number }>(
     `/students/${encodeURIComponent(id)}/re-enroll`,

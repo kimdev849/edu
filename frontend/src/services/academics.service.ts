@@ -22,7 +22,9 @@ export type { ReportCardData, ReportCardSnapshot, RankedStudent };
 export type YearInput = Omit<AcademicYear, 'id'>;
 export type TermInput = Omit<Term, 'id'>;
 export type LevelInput = Omit<Level, 'id'>;
-export type ClassInput = Omit<SchoolClass, 'id'>;
+export type ClassInput = Omit<SchoolClass, 'id'> & {
+  subjects?: Array<{ subjectId: string; coefficient: number }>;
+};
 export type SubjectInput = Omit<Subject, 'id'>;
 export type SerieInput = Omit<Serie, 'id'>;
 export type EvaluationTypeInput = Omit<EvaluationType, 'id'>;
@@ -50,8 +52,28 @@ export const academicsService = {
 
   listYears: () => apiRequest<AcademicYear[]>('/academics/years'),
 
-  createYear: (input: YearInput) =>
-    apiMutate<AcademicYear>('/academics/years', { method: 'POST', body: JSON.stringify(input) }),
+  createYear: (input: YearInput & { copyFromYearId?: string }) =>
+    apiMutate<AcademicYear & { copiedClasses?: number }>('/academics/years', { method: 'POST', body: JSON.stringify(input) }),
+
+  copyClassesToYear: (
+    yearId: string,
+    input: {
+      fromYearId: string;
+      classes?: Array<{
+        sourceClassId?: string;
+        name?: string;
+        registrationFee?: number;
+        reRegistrationFee?: number;
+        tuitionFee?: number;
+        capacity?: number;
+        room?: string;
+      }>;
+    },
+  ) =>
+    apiMutate<{ copied: number; classes: SchoolClass[] }>(
+      `/academics/years/${encodeURIComponent(yearId)}/copy-classes`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
 
   updateYear: async (id: string, input: Partial<YearInput>) => {
     await apiMutate<AcademicYear>(`/academics/years/${encodeURIComponent(id)}`, {
@@ -239,6 +261,21 @@ export const academicsService = {
       method: 'POST',
       body: JSON.stringify({ termId }),
     }),
+
+  publishSnapshot: (snapshotId: string) =>
+    apiMutate<ReportCardSnapshot>(
+      `/academics/report-card-snapshots/${encodeURIComponent(snapshotId)}/publish`,
+      { method: 'POST' },
+    ),
+
+  setReportCardCoefficient: (
+    studentId: string,
+    input: { termId: string; subjectId: string; coefficient: number | null; reason?: string },
+  ) =>
+    apiMutate<ReportCardData>(
+      `/academics/report-cards/${encodeURIComponent(studentId)}/coefficients`,
+      { method: 'PUT', body: JSON.stringify(input) },
+    ),
 
   generateReportCards: (input: { classId: string; termId: string; studentIds?: string[] }) =>
     apiMutate<{ created: number; skipped: number; snapshots: ReportCardSnapshot[] }>(

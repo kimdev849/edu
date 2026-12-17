@@ -70,6 +70,7 @@ export interface StudentAccount {
     overdue: number;
     nextDueDate: string | null;
     recoveryRate: number;
+    byKind?: Record<'inscription' | 'reinscription' | 'scolarite' | 'autre', { invoiced: number; paid: number; balance: number }>;
   };
   invoices: InvoiceRowModel[];
   payments: PaymentRowModel[];
@@ -199,6 +200,7 @@ export interface PaymentInput {
   payerName?: string;
   transactionRef?: string;
   idempotencyKey?: string;
+  feeKind?: 'inscription' | 'reinscription' | 'scolarite' | 'autre';
   overpaymentReason?: string;
 }
 
@@ -282,7 +284,7 @@ export const studentFeesService = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
-  update: (id: string, input: Partial<StudentFeeInput> & { applyToUnpaid?: boolean }) =>
+  update: (id: string, input: Partial<StudentFeeInput> & { applyToUnpaid?: boolean; reason?: string }) =>
     apiMutate<{ fee: StudentFee; invoices: number }>(
       `/finance/student-fees/${encodeURIComponent(id)}`,
       { method: 'PUT', body: JSON.stringify(input) },
@@ -323,7 +325,15 @@ export const paymentsService = {
   list: (filters: FinanceQuery = {}) => apiRequest<PaymentRowModel[]>(`/finance/payments${query(filters)}`),
   find: (id: string) => apiRequest<PaymentRowModel>(`/finance/payments/${encodeURIComponent(id)}`),
   record: (input: PaymentInput) =>
-    apiMutate<PaymentRowModel & { impact?: PaymentImpact }>('/finance/payments', {
+    apiMutate<
+      PaymentRowModel & {
+        impact?: PaymentImpact;
+        paidBefore?: number;
+        remainingBalance?: number;
+        totalDue?: number;
+        yearName?: string;
+      }
+    >('/finance/payments', {
       method: 'POST',
       body: JSON.stringify(input),
     }),
@@ -344,6 +354,8 @@ export const receiptsService = {
       school: Record<string, unknown>;
       allocations: Array<{ invoiceId: string; label: string; amount: number }>;
       remainingBalance?: number;
+      paidBefore?: number;
+      totalDue?: number;
       cancelled?: boolean;
       cancelReason?: string;
     }>(`/finance/receipts/${encodeURIComponent(paymentId)}`),
@@ -517,11 +529,13 @@ export const paymentPoliciesService = {
 export interface EnrollmentPreview {
   classId: string;
   academicYearId: string;
+  enrollmentKind?: 'inscription' | 'reinscription' | 'all';
   items: Array<{
     feeStructureId: string | null;
     categoryId: string;
     categoryName: string;
     label: string;
+    feeKind?: 'inscription' | 'reinscription' | 'scolarite' | 'autre';
     periodicity: string;
     periods: number;
     gross: number;
@@ -529,13 +543,19 @@ export interface EnrollmentPreview {
     net: number;
   }>;
   totals: { gross: number; discount: number; net: number };
+  kindTotals?: Record<'inscription' | 'reinscription' | 'scolarite' | 'autre', number>;
   policy: PaymentPolicy | null;
   minInitialAmount: number;
   existingDiscounts: Discount[];
 }
 
 export const enrollmentPreviewService = {
-  get: (params: { classId: string; academicYearId?: string; studentId?: string }) =>
+  get: (params: {
+    classId: string;
+    academicYearId?: string;
+    studentId?: string;
+    enrollmentKind?: 'inscription' | 'reinscription' | 'all';
+  }) =>
     apiRequest<EnrollmentPreview>(`/finance/enrollment-preview${query(params)}`),
 };
 

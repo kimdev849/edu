@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Wallet } from 'lucide-react';
+import { Printer, Wallet } from 'lucide-react';
 import type { PaymentMethod, Student } from '@/types';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
@@ -7,14 +7,17 @@ import { Input, Select, Textarea } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { useToast } from '@/hooks/useToast';
+import { useSchoolSettings } from '@/hooks/useSchoolSettings';
 import { studentsService } from '@/services/students.service';
 import {
   invoicesService,
   paymentsService,
   type InvoiceRowModel,
   type PaymentImpact,
+  type PaymentRowModel,
 } from '@/services/finance.service';
 import { PAYMENT_METHOD_LABELS } from '@/config/labels';
+import { buildReceiptHtml, openPrintWindow } from '@/utils/finance-docs';
 import { formatCurrency, formatDate, normalize, todayIso } from '@/utils/format';
 
 interface PaymentModalProps {
@@ -27,6 +30,7 @@ interface PaymentModalProps {
 
 export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: PaymentModalProps) {
   const toast = useToast();
+  const settings = useSchoolSettings();
   const [students, setStudents] = useState<Student[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRowModel[]>([]);
   const [selectedStudent, setSelectedStudent] = useState('');
@@ -39,7 +43,15 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
   const [payerName, setPayerName] = useState('');
   const [transactionRef, setTransactionRef] = useState('');
   const [saving, setSaving] = useState(false);
-  const [result, setResult] = useState<{ amount: number; impact?: PaymentImpact } | null>(null);
+  const [result, setResult] = useState<{
+    amount: number;
+    impact?: PaymentImpact;
+    payment?: PaymentRowModel;
+    paidBefore?: number;
+    remainingBalance?: number;
+    totalDue?: number;
+    yearName?: string;
+  } | null>(null);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
 
   useEffect(() => {
@@ -172,7 +184,23 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
       });
       toast.success('Paiement encaissé, reçu numéroté et factures mises à jour.');
       if (response.impact) {
-        setResult({ amount: total, impact: response.impact });
+        setResult({
+          amount: total,
+          impact: response.impact,
+          payment: response,
+          paidBefore: response.paidBefore,
+          remainingBalance: response.remainingBalance,
+          totalDue: response.totalDue,
+          yearName: response.yearName,
+        });
+        // Justificatif généré immédiatement après validation de l'encaissement.
+        if (settings) {
+          const html = buildReceiptHtml(response, settings, response.yearName ?? '', response.remainingBalance, {
+            paidBefore: response.paidBefore,
+            totalDue: response.totalDue,
+          });
+          window.setTimeout(() => openPrintWindow(`Reçu ${response.receiptNumber}`, html), 120);
+        }
       } else {
         onSaved();
         onClose();
@@ -190,6 +218,19 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
     onClose();
   };
 
+  const printResultReceipt = () => {
+    if (!result?.payment) return;
+    if (!settings) {
+      toast.error('Paramètres de l’établissement indisponibles.');
+      return;
+    }
+    const html = buildReceiptHtml(result.payment, settings, result.yearName ?? '', result.remainingBalance, {
+      paidBefore: result.paidBefore,
+      totalDue: result.totalDue,
+    });
+    openPrintWindow(`Reçu ${result.payment.receiptNumber}`, html);
+  };
+
   return (
     <Modal
       open={open}
@@ -203,7 +244,17 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
       size="lg"
       footer={
         result ? (
-          <Button onClick={closeResult}>Terminer</Button>
+          <>
+            <Button
+              variant="outline"
+              icon={<Printer size={15} />}
+              disabled={!result.payment}
+              onClick={printResultReceipt}
+            >
+              Imprimer / télécharger le justificatif
+            </Button>
+            <Button onClick={closeResult}>Terminer</Button>
+          </>
         ) : (
           <>
             <div className="mr-auto text-xs text-slate-500">
@@ -221,13 +272,29 @@ export function PaymentModal({ open, onClose, onSaved, studentId, invoiceIds }: 
     >
       {result ? (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={(result.remainingBalance ?? 0) > 0 ? 'warning' : 'success'}>
+              {(result.remainingBalance ?? 0) > 0 ? 'Paiement partiel' : 'Paiement intégral'}
+            </Badge>
+            {result.payment ? (
+              <span className="text-xs text-slate-500">
+                Justificatif <strong className="text-navy-900">{result.payment.receiptNumber}</strong> généré automatiquement.
+              </span>
+            ) : null}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-4">
             <div className="rounded-lg border border-slate-100 p-3">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Montant reçu</p>
               <p className="mt-1 text-lg font-semibold text-navy-900">{formatCurrency(result.amount)}</p>
             </div>
             <div className="rounded-lg border border-slate-100 p-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Déjà réglé</p>
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Déjà payé avant</p>
+              <p className="mt-1 text-lg font-semibold text-slate-700">
+                {formatCurrency(result.paidBefore ?? 0)}
+              </p>
+            </div>
+            <div className="rounded-lg border border-slate-100 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Total payé</p>
               <p className="mt-1 text-lg font-semibold text-emerald-600">
                 {formatCurrency(result.impact?.totalPaid ?? 0)}
               </p>

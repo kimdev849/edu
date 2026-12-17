@@ -7,7 +7,7 @@ export type Role = 'superadmin' | 'admin' | 'director' | 'secretary' | 'accounta
 
 export type Gender = 'M' | 'F';
 
-export type Cycle = 'primaire' | 'college' | 'lycee';
+export type Cycle = 'maternelle' | 'primaire' | 'college' | 'lycee';
 
 export type StudentStatus = 'actif' | 'inactif' | 'transfere' | 'diplome';
 
@@ -22,7 +22,7 @@ export type StaffRole =
 
 export type AttendanceStatus = 'present' | 'absent' | 'retard' | 'justifie';
 
-export type PaymentMethod = 'espece' | 'mobile' | 'virement' | 'cheque' | 'autre';
+export type PaymentMethod = 'espece' | 'mtn_momo' | 'airtel_money' | 'mobile' | 'virement' | 'cheque' | 'autre';
 
 export type DisciplineType = 'incident' | 'sanction' | 'observation';
 
@@ -88,6 +88,8 @@ export interface Level {
   name: string;
   cycle: Cycle;
   order: number;
+  active: boolean;
+  preset?: boolean;
 }
 
 export interface SchoolClass {
@@ -98,8 +100,14 @@ export interface SchoolClass {
   mainTeacherId: string | null;
   room: string;
   capacity: number;
+  registrationFee: number;
+  reRegistrationFee: number;
   tuitionFee: number;
+  active: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
   serieId?: string | null;
+  subjectIds?: string[];
 }
 
 export interface Serie {
@@ -211,6 +219,8 @@ export interface ReportCardData {
   average: number;
   totalCoefficients: number;
   hasGrades: boolean;
+  missingSubjects?: number;
+  complete?: boolean;
   rank: number;
   classSize: number;
   classAverage: number | null;
@@ -241,6 +251,8 @@ export interface ReportCardSnapshot {
   reopenedAt?: string;
   reopenedBy?: string;
   reopenReason?: string;
+  publishedAt?: string;
+  publishedBy?: string;
   data: ReportCardData;
 }
 
@@ -333,6 +345,8 @@ export interface AttendanceRecord {
 
 export type FeePeriodicity = 'unique' | 'mensuel' | 'trimestriel' | 'annuel';
 
+export type FeeKind = 'inscription' | 'reinscription' | 'scolarite' | 'autre';
+
 export type InvoiceLifecycle = 'brouillon' | 'emise' | 'annulee';
 
 export type ComputedInvoiceStatus =
@@ -350,6 +364,7 @@ export interface FeeCategory {
   defaultPeriodicity: FeePeriodicity;
   active: boolean;
   createdAt: string;
+  systemKind?: FeeKind;
 }
 
 export interface FeeStructure {
@@ -366,6 +381,7 @@ export interface FeeStructure {
   mandatory: boolean;
   active: boolean;
   createdAt: string;
+  feeKind?: FeeKind;
 }
 
 export interface StudentFee {
@@ -383,6 +399,12 @@ export interface StudentFee {
   createdAt: string;
   updatedAt: string;
   updatedBy: string;
+  feeKind?: FeeKind;
+  originalAmount?: number;
+  overrideReason?: string;
+  overrideBy?: string;
+  overrideAt?: string;
+  overrideHistory?: Array<{ date: string; actor: string; fromAmount: number; toAmount: number; reason: string }>;
 }
 
 export interface Discount {
@@ -488,6 +510,7 @@ export interface Invoice {
   discountAmount: number;
   amount: number;
   periodicity: FeePeriodicity;
+  feeKind?: FeeKind;
   periodLabel: string;
   periodKey: string;
   dueDate: string;

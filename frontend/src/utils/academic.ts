@@ -47,7 +47,7 @@ export function cycleOfClass(levels: Level[], schoolClass: SchoolClass | undefin
 }
 
 export function cycleLabel(cycle: Cycle): string {
-  return cycle === 'primaire' ? 'Primaire' : cycle === 'college' ? 'Collège' : 'Lycée';
+  return cycle === 'maternelle' ? 'Maternelle' : cycle === 'primaire' ? 'Primaire' : cycle === 'college' ? 'Collège' : 'Lycée';
 }
 
 /**
@@ -86,14 +86,20 @@ export function resolveCoefficient(
   subject: Subject,
   levelId: string | undefined,
   serieId: string | null | undefined,
+  classId?: string | null,
 ): number {
   const entries = subject.coefficients ?? [];
+  if (classId) {
+    const byClass = entries.find((entry) => entry.classId === classId && entry.coefficient > 0);
+    if (byClass) return byClass.coefficient;
+  }
   if (levelId) {
+    const genericEntries = entries.filter((entry) => !entry.classId);
     if (serieId) {
-      const bySerie = entries.find((entry) => entry.levelId === levelId && entry.serieId === serieId);
+      const bySerie = genericEntries.find((entry) => entry.levelId === levelId && entry.serieId === serieId);
       if (bySerie && bySerie.coefficient > 0) return bySerie.coefficient;
     }
-    const byLevel = entries.find(
+    const byLevel = genericEntries.find(
       (entry) => entry.levelId === levelId && (entry.serieId === null || entry.serieId === undefined),
     );
     if (byLevel && byLevel.coefficient > 0) return byLevel.coefficient;

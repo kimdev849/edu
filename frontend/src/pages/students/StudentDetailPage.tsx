@@ -19,7 +19,7 @@ import {
   UserRound,
   Wallet,
 } from 'lucide-react';
-import type { AcademicYear, SchoolClass, Student } from '@/types';
+import type { AcademicYear, Level, SchoolClass, Student } from '@/types';
 import type { AttendanceRow } from '@/services/attendance.service';
 import type { DisciplineRow } from '@/services/discipline.service';
 import type { InvoiceRowModel, PaymentRowModel, StudentAccount } from '@/services/finance.service';
@@ -103,6 +103,7 @@ export function StudentDetailPage() {
   const settings = useSchoolSettings();
   const [student, setStudent] = useState<Student | null>(null);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
+  const [levels, setLevels] = useState<Level[]>([]);
   const [account, setAccount] = useState<StudentAccount | null>(null);
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRow[]>([]);
@@ -135,10 +136,11 @@ export function StudentDetailPage() {
     }
     setLoading(true);
     const load = async () => {
-      const [loadedStudent, classList] = await Promise.all([studentsService.get(id), academicsService.listClasses()]);
+      const [loadedStudent, academicOverview] = await Promise.all([studentsService.get(id), academicsService.overview()]);
       if (!active) return;
       setStudent(loadedStudent);
-      setClasses(classList);
+      setClasses(academicOverview.classes);
+      setLevels(academicOverview.levels);
       if (!loadedStudent) {
         setLoading(false);
         return;
@@ -728,6 +730,37 @@ export function StudentDetailPage() {
                   </p>
                 </div>
               </div>
+              {account?.summary.byKind ? (
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                  {(
+                    [
+                      ['inscription', 'Frais d’inscription'],
+                      ['reinscription', 'Frais de réinscription'],
+                      ['scolarite', 'Écolage'],
+                      ['autre', 'Autres frais'],
+                    ] as const
+                  )
+                    .filter(([kind]) => {
+                      const entry = account.summary.byKind?.[kind];
+                      return Boolean(entry && (entry.invoiced > 0 || entry.paid > 0));
+                    })
+                    .map(([kind, label]) => {
+                      const entry = account.summary.byKind![kind];
+                      return (
+                        <div key={kind} className="rounded-lg border border-slate-100 p-3">
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
+                          <p className="mt-1 text-sm font-semibold text-navy-900">{formatCurrency(entry.invoiced)}</p>
+                          <p className="text-[11px] text-slate-500">
+                            Payé {formatCurrency(entry.paid)} · reste{' '}
+                            <span className={entry.balance > 0 ? 'font-semibold text-rose-600' : 'text-emerald-600'}>
+                              {formatCurrency(entry.balance)}
+                            </span>
+                          </p>
+                        </div>
+                      );
+                    })}
+                </div>
+              ) : null}
               <Card className="shadow-none">
                 <CardHeader title="Factures" subtitle={`${invoices.length} facture(s) pour l’année`} />
                 <DataTable columns={invoiceColumns} data={invoices} rowKey={(row) => row.invoice.id} compact emptyTitle="Aucune facture" />
@@ -864,9 +897,9 @@ export function StudentDetailPage() {
         </CardBody>
       </Card>
 
-      <StudentFormModal open={formOpen} onClose={() => setFormOpen(false)} student={student} classes={classes} onSaved={() => undefined} />
+      <StudentFormModal open={formOpen} onClose={() => setFormOpen(false)} student={student} classes={classes} levels={levels} onSaved={() => undefined} />
       <StudentTransferModal open={transferOpen} onClose={() => setTransferOpen(false)} student={student} classes={classes} onSaved={() => undefined} />
-      <ReEnrollModal open={reEnrollOpen} onClose={() => setReEnrollOpen(false)} student={student} years={years} classes={classes} onSaved={() => undefined} />
+      <ReEnrollModal open={reEnrollOpen} onClose={() => setReEnrollOpen(false)} student={student} years={years} classes={classes} levels={levels} onSaved={() => undefined} />
       <PaymentModal
         open={paymentOpen}
         onClose={() => setPaymentOpen(false)}

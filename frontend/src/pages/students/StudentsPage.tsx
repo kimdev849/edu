@@ -13,7 +13,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import type { Gender, SchoolClass, Student, StudentStatus } from '@/types';
+import type { Gender, Level, SchoolClass, Student, StudentStatus } from '@/types';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -48,6 +48,7 @@ export function StudentsPage() {
   const version = useDataVersion();
   const [students, setStudents] = useState<Student[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
+  const [levels, setLevels] = useState<Level[]>([]);
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
   const [search, setSearch] = useState('');
@@ -76,11 +77,12 @@ export function StudentsPage() {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    Promise.all([studentsService.list(), academicsService.listClasses()])
-      .then(([studentList, classList]) => {
+    Promise.all([studentsService.list(), academicsService.overview()])
+      .then(([studentList, overview]) => {
         if (!active) return;
         setStudents(studentList.sort((a, b) => a.lastName.localeCompare(b.lastName)));
-        setClasses(classList);
+        setClasses(overview.classes);
+        setLevels(overview.levels);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -394,6 +396,7 @@ export function StudentsPage() {
         onClose={() => setFormOpen(false)}
         student={editing}
         classes={classes}
+        levels={levels}
         onSaved={refresh}
       />
       <StudentImportModal open={importOpen} onClose={() => setImportOpen(false)} onImported={refresh} />

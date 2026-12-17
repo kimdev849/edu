@@ -3,6 +3,7 @@ import type {
   ComputedInvoiceStatus,
   Database,
   Discount,
+  FeeKind,
   FeePeriodicity,
   FeeStructure,
   FinancialActivity,
@@ -14,6 +15,7 @@ import type {
   PaymentAllocation,
   PaymentMethod,
   PaymentPolicy,
+  SchoolClass,
   Student,
   StudentFee,
 } from '../types';
@@ -22,6 +24,19 @@ import { clamp, normalize, percent, todayIso, uid } from './format';
 // ---------------------------------------------------------------------------
 // Libellés et périodicités
 // ---------------------------------------------------------------------------
+
+export const FEE_KIND_LABELS: Record<FeeKind, string> = {
+  inscription: 'Frais d’inscription',
+  reinscription: 'Frais de réinscription',
+  scolarite: 'Frais de scolarité',
+  autre: 'Autres frais',
+};
+
+export function normalizeFeeKind(value: unknown): FeeKind {
+  return value === 'inscription' || value === 'reinscription' || value === 'scolarite' || value === 'autre'
+    ? value
+    : 'autre';
+}
 
 export const PERIODICITY_LABELS: Record<FeePeriodicity, string> = {
   unique: 'Paiement unique',
@@ -32,6 +47,8 @@ export const PERIODICITY_LABELS: Record<FeePeriodicity, string> = {
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   espece: 'Espèces',
+  mtn_momo: 'MTN Mobile Money',
+  airtel_money: 'Airtel Money',
   mobile: 'Mobile money',
   virement: 'Virement bancaire',
   cheque: 'Chèque',
@@ -60,9 +77,14 @@ export function normalizePeriodicity(value: unknown): FeePeriodicity {
 }
 
 export function normalizePaymentMethod(value: unknown): PaymentMethod {
-  return value === 'mobile' || value === 'virement' || value === 'cheque' || value === 'autre'
-    ? value
-    : 'espece';
+  const raw = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (raw === 'mtn' || raw === 'mtn_momo' || raw === 'mtn-momo' || raw === 'mtn mobile money' || raw === 'momo') {
+    return 'mtn_momo';
+  }
+  if (raw === 'airtel' || raw === 'airtel_money' || raw === 'airtel-money' || raw === 'airtel money') {
+    return 'airtel_money';
+  }
+  return raw === 'mobile' || raw === 'virement' || raw === 'cheque' || raw === 'autre' ? raw : 'espece';
 }
 
 export function paymentMethodLabel(method: PaymentMethod, custom?: string): string {
@@ -247,16 +269,27 @@ function levelOfStudent(db: Database, student: Student): string | null {
   return schoolClass?.levelId ?? null;
 }
 
+export type EnrollmentKind = 'inscription' | 'reinscription' | 'all';
+
+function feeAppliesToEnrollment(fee: FeeStructure, kind: EnrollmentKind): boolean {
+  if (kind === 'all') return true;
+  const feeKind = fee.feeKind ?? 'autre';
+  if (feeKind === 'autre' || feeKind === 'scolarite') return true;
+  return feeKind === kind;
+}
+
 export function structuresForStudent(
   db: Database,
   student: Student,
   academicYearId: string,
+  enrollmentKind: EnrollmentKind = 'all',
 ): FeeStructure[] {
   const levelId = levelOfStudent(db, student);
   const applicable = db.feeStructures.filter(
     (fee) =>
       fee.active &&
       fee.academicYearId === academicYearId &&
+      feeAppliesToEnrollment(fee, enrollmentKind) &&
       (fee.classId === student.classId ||
         (fee.classId === null && fee.levelId === levelId) ||
         (fee.classId === null && fee.levelId === null)),
@@ -284,9 +317,10 @@ export function buildStudentFees(
   student: Student,
   academicYearId: string,
   actor: string,
+  enrollmentKind: EnrollmentKind = 'all',
 ): StudentFee[] {
   const created: StudentFee[] = [];
-  for (const structure of structuresForStudent(db, student, academicYearId)) {
+  for (const structure of structuresForStudent(db, student, academicYearId, enrollmentKind)) {
     const exists = db.studentFees.some(
       (fee) =>
         fee.studentId === student.id &&
@@ -310,6 +344,8 @@ export function buildStudentFees(
       createdAt: now,
       updatedAt: now,
       updatedBy: actor,
+      feeKind: structure.feeKind ?? 'autre',
+      originalAmount: structure.amount,
     };
     db.studentFees.push(fee);
     created.push(fee);
@@ -393,6 +429,7 @@ export function generateStudentInvoices(
         discountAmount,
         amount,
         periodicity: fee.periodicity,
+        feeKind: fee.feeKind ?? 'autre',
         periodLabel: entry.label,
         periodKey,
         dueDate: entry.dueDate,
@@ -438,10 +475,154 @@ export function enrollStudentFinances(
   student: Student,
   academicYearId: string,
   actor: string,
+  enrollmentKind: EnrollmentKind = 'all',
 ): { fees: number; invoices: number } {
-  const fees = buildStudentFees(db, student, academicYearId, actor);
+  const fees = buildStudentFees(db, student, academicYearId, actor, enrollmentKind);
   const invoices = generateStudentInvoices(db, student, academicYearId, actor);
   return { fees: fees.length, invoices };
+}
+
+// ---------------------------------------------------------------------------
+// Paramétrage des frais d'une classe (inscription, réinscription, scolarité)
+// ---------------------------------------------------------------------------
+
+const SYSTEM_CATEGORY_DEFS: Array<{ kind: FeeKind; name: string; description: string; periodicity: FeePeriodicity }> = [
+  { kind: 'inscription', name: 'Frais d’inscription', description: 'Montant payé par un nouvel élève lors de sa première inscription.', periodicity: 'unique' },
+  { kind: 'reinscription', name: 'Frais de réinscription', description: 'Montant payé par un ancien élève pour une nouvelle année scolaire.', periodicity: 'unique' },
+  { kind: 'scolarite', name: 'Frais de scolarité', description: 'Écolage annuel de la classe.', periodicity: 'annuel' },
+];
+
+function ensureFeeCategories(db: Database): Record<FeeKind, string> {
+  const result = {} as Record<FeeKind, string>;
+  for (const def of SYSTEM_CATEGORY_DEFS) {
+    let category = db.feeCategories.find((item) => item.systemKind === def.kind);
+    if (!category) {
+      const existing = db.feeCategories.find(
+        (item) => item.name.trim().toLowerCase() === def.name.toLowerCase(),
+      );
+      if (existing) {
+        existing.systemKind = def.kind;
+        category = existing;
+      }
+    }
+    if (!category) {
+      category = {
+        id: uid('cat'),
+        name: def.name,
+        description: def.description,
+        defaultPeriodicity: def.periodicity,
+        active: true,
+        createdAt: new Date().toISOString(),
+        systemKind: def.kind,
+      };
+      db.feeCategories.push(category);
+    }
+    result[def.kind] = category.id;
+  }
+  return result;
+}
+
+/**
+ * Synchronise les trois frais d'une classe avec son paramétrage et son année.
+ * Les factures et tarifs individuels déjà émis ne sont jamais modifiés.
+ */
+export function syncClassFeeStructures(
+  db: Database,
+  schoolClass: SchoolClass,
+  actor: string,
+): void {
+  const year = db.academicYears.find((item) => item.id === schoolClass.academicYearId);
+  if (!year) return;
+  const hasConfigured = db.feeStructures.some(
+    (fee) => fee.classId === schoolClass.id && fee.academicYearId === schoolClass.academicYearId && Boolean(fee.feeKind),
+  );
+  const total = (schoolClass.registrationFee ?? 0) + (schoolClass.reRegistrationFee ?? 0) + (schoolClass.tuitionFee ?? 0);
+  if (total <= 0 && !hasConfigured) return;
+  const categoryIds = ensureFeeCategories(db);
+  const today = todayIso();
+  const firstDueDate = year.startDate && year.startDate >= today ? year.startDate : today;
+  const definitions: Array<{ kind: FeeKind; amount: number; label: string; periodicity: FeePeriodicity }> = [
+    { kind: 'inscription', amount: schoolClass.registrationFee ?? 0, label: `Frais d’inscription — ${schoolClass.name}`, periodicity: 'unique' },
+    { kind: 'reinscription', amount: schoolClass.reRegistrationFee ?? 0, label: `Frais de réinscription — ${schoolClass.name}`, periodicity: 'unique' },
+    { kind: 'scolarite', amount: schoolClass.tuitionFee ?? 0, label: `Scolarité annuelle — ${schoolClass.name}`, periodicity: 'annuel' },
+  ];
+  for (const def of definitions) {
+    const existing = db.feeStructures.find(
+      (fee) =>
+        fee.classId === schoolClass.id &&
+        fee.academicYearId === schoolClass.academicYearId &&
+        fee.feeKind === def.kind,
+    );
+    const amount = Math.max(0, Math.round(Number(def.amount) || 0));
+    if (!existing) {
+      if (amount <= 0) continue;
+      const created: FeeStructure = {
+        id: uid('fee'),
+        categoryId: categoryIds[def.kind],
+        academicYearId: schoolClass.academicYearId,
+        levelId: null,
+        classId: schoolClass.id,
+        label: def.label,
+        amount,
+        periodicity: def.periodicity,
+        installments: 1,
+        firstDueDate,
+        mandatory: true,
+        active: true,
+        createdAt: new Date().toISOString(),
+        feeKind: def.kind,
+      };
+      db.feeStructures.push(created);
+      logFinancialActivity(db, {
+        type: 'tarif',
+        title: 'Tarif de classe configuré',
+        description: `${created.label} — ${amount.toLocaleString('fr-FR')} FCFA (${year.name})`,
+        amount,
+        actor,
+        studentId: null,
+        invoiceId: null,
+        paymentId: null,
+      });
+      continue;
+    }
+    const previousAmount = existing.amount;
+    const previousActive = existing.active;
+    if (amount <= 0) {
+      if (previousActive) {
+        existing.active = false;
+        existing.label = def.label;
+        logFinancialActivity(db, {
+          type: 'tarif',
+          title: 'Tarif de classe désactivé',
+          description: `${def.label} — les factures déjà émises restent inchangées`,
+          amount: 0,
+          actor,
+          studentId: null,
+          invoiceId: null,
+          paymentId: null,
+        });
+      }
+      continue;
+    }
+    if (previousAmount !== amount || !previousActive) {
+      existing.amount = amount;
+      existing.active = true;
+      existing.label = def.label;
+      existing.categoryId = categoryIds[def.kind];
+      existing.periodicity = def.periodicity;
+      existing.installments = 1;
+      logFinancialActivity(db, {
+        type: 'tarif',
+        title: previousActive ? 'Tarif de classe modifié' : 'Tarif de classe réactivé',
+        description: `${def.label} — ${previousAmount.toLocaleString('fr-FR')} → ${amount.toLocaleString('fr-FR')} FCFA (${year.name}, anciennes factures inchangées)`,
+        amount,
+        actor,
+        studentId: null,
+        invoiceId: null,
+        paymentId: null,
+      });
+    }
+  }
 }
 
 /** Régénère les factures non payées après modification d'un tarif individuel. */
@@ -518,6 +699,7 @@ export function openInvoicesForStudent(
   db: Database,
   studentId: string,
   academicYearId?: string,
+  feeKind?: FeeKind,
 ): Invoice[] {
   return db.invoices
     .filter(
@@ -526,6 +708,7 @@ export function openInvoicesForStudent(
         invoice.lifecycle !== 'annulee' &&
         invoice.lifecycle !== 'brouillon' &&
         (!academicYearId || invoice.academicYearId === academicYearId) &&
+        (!feeKind || normalizeFeeKind(invoice.feeKind ?? 'autre') === feeKind) &&
         invoiceBalance(invoice, db.payments) > 0,
     )
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -545,6 +728,8 @@ export interface PaymentInput {
   transactionRef?: string;
   idempotencyKey?: string;
   operationId?: string;
+  /** Nature de frais ciblée par l'affectation automatique (ex. scolarité). */
+  feeKind?: FeeKind;
   /** Trop-perçu explicitement autorisé et justifié (jamais silencieux). */
   overpaymentReason?: string;
 }
@@ -577,7 +762,7 @@ export function recordPayment(
           const allocations: PaymentAllocation[] = [];
           let remaining = amount;
           // Affectation par défaut : échéances impayées les plus anciennes d'abord.
-          for (const invoice of openInvoicesForStudent(db, student.id)) {
+          for (const invoice of openInvoicesForStudent(db, student.id, undefined, input.feeKind)) {
             if (remaining <= 0) break;
             const balance = invoiceBalance(invoice, db.payments);
             const share = Math.min(balance, remaining);
@@ -718,6 +903,7 @@ export interface InstallmentPlanInput {
   firstDueDate: string;
   label?: string;
   note?: string;
+  feeKind?: FeeKind;
 }
 
 export function createInstallmentPlan(
@@ -733,7 +919,7 @@ export function createInstallmentPlan(
   }
   if (!input.firstDueDate) throw financeError('La première échéance est obligatoire.');
 
-  const open = openInvoicesForStudent(db, student.id, input.academicYearId);
+  const open = openInvoicesForStudent(db, student.id, input.academicYearId, input.feeKind);
   const source = input.invoiceIds && input.invoiceIds.length > 0
     ? open.filter((invoice) => input.invoiceIds?.includes(invoice.id))
     : open;
@@ -883,6 +1069,12 @@ export function cancelInstallmentPlan(
 // Compte financier de l'élève
 // ---------------------------------------------------------------------------
 
+export interface KindBalance {
+  invoiced: number;
+  paid: number;
+  balance: number;
+}
+
 export interface StudentAccountSummary {
   invoiced: number;
   discounts: number;
@@ -891,6 +1083,17 @@ export interface StudentAccountSummary {
   overdue: number;
   nextDueDate: string | null;
   recoveryRate: number;
+  /** Soldes calculés séparément par nature de frais. */
+  byKind: Record<FeeKind, KindBalance>;
+}
+
+export function emptyKindBalances(): Record<FeeKind, KindBalance> {
+  return {
+    inscription: { invoiced: 0, paid: 0, balance: 0 },
+    reinscription: { invoiced: 0, paid: 0, balance: 0 },
+    scolarite: { invoiced: 0, paid: 0, balance: 0 },
+    autre: { invoiced: 0, paid: 0, balance: 0 },
+  };
 }
 
 export function studentAccountSummary(
@@ -924,6 +1127,15 @@ export function studentAccountSummary(
       .map((invoice) => invoice.dueDate)
       .sort()[0] ?? null;
 
+  const byKind = emptyKindBalances();
+  invoices.forEach((invoice) => {
+    const kind = normalizeFeeKind(invoice.feeKind ?? 'autre');
+    const invoicePaid = invoicePaidAmount(invoice.id, db.payments);
+    byKind[kind].invoiced += invoice.amount;
+    byKind[kind].paid += invoicePaid;
+    byKind[kind].balance += Math.max(0, invoice.amount - invoicePaid);
+  });
+
   return {
     invoiced,
     discounts,
@@ -932,6 +1144,7 @@ export function studentAccountSummary(
     overdue,
     nextDueDate,
     recoveryRate: percent(paid, invoiced),
+    byKind,
   };
 }
 
@@ -990,6 +1203,7 @@ export function migrateFinanceData(db: FinanceStore): void {
     mandatory: fee.mandatory ?? true,
     active: fee.active ?? true,
     createdAt: fee.createdAt || now,
+    ...(fee.feeKind ? { feeKind: normalizeFeeKind(fee.feeKind) } : {}),
   }));
 
   db.invoices = db.invoices.map((invoice) => {
@@ -1019,6 +1233,14 @@ export function migrateFinanceData(db: FinanceStore): void {
       createdAt: invoice.createdAt || now,
     };
   });
+  db.invoices = db.invoices.map((invoice) => {
+    if (invoice.feeKind) return { ...invoice, feeKind: normalizeFeeKind(invoice.feeKind) };
+    const structure = db.feeStructures.find((fee) => fee.id === invoice.feeStructureId);
+    if (structure?.feeKind) return { ...invoice, feeKind: structure.feeKind };
+    const category = db.feeCategories.find((item) => item.id === invoice.categoryId);
+    if (category?.systemKind) return { ...invoice, feeKind: category.systemKind };
+    return invoice;
+  });
 
   const invoiceById = new Map(db.invoices.map((invoice) => [invoice.id, invoice]));
   db.payments = db.payments.map((payment) => {
@@ -1047,15 +1269,21 @@ export function migrateFinanceData(db: FinanceStore): void {
     methodLabel: expense.methodLabel || PAYMENT_METHOD_LABELS[normalizePaymentMethod(expense.method)],
   }));
 
-  db.studentFees = (db.studentFees ?? []).map((fee) => ({
-    ...fee,
-    periodicity: normalizePeriodicity(fee.periodicity),
-    installments: installmentCount(normalizePeriodicity(fee.periodicity), fee.installments),
-    firstDueDate: fee.firstDueDate || fee.createdAt?.slice(0, 10) || now.slice(0, 10),
-    mandatory: fee.mandatory ?? true,
-    updatedAt: fee.updatedAt || fee.createdAt || now,
-    updatedBy: fee.updatedBy || 'Migration',
-  }));
+  db.studentFees = (db.studentFees ?? []).map((fee) => {
+    const structure = db.feeStructures.find((item) => item.id === fee.feeStructureId);
+    const category = db.feeCategories.find((item) => item.id === fee.categoryId);
+    return {
+      ...fee,
+      periodicity: normalizePeriodicity(fee.periodicity),
+      installments: installmentCount(normalizePeriodicity(fee.periodicity), fee.installments),
+      firstDueDate: fee.firstDueDate || fee.createdAt?.slice(0, 10) || now.slice(0, 10),
+      mandatory: fee.mandatory ?? true,
+      updatedAt: fee.updatedAt || fee.createdAt || now,
+      updatedBy: fee.updatedBy || 'Migration',
+      feeKind: normalizeFeeKind(fee.feeKind ?? structure?.feeKind ?? category?.systemKind ?? 'autre'),
+      originalAmount: fee.originalAmount ?? fee.amount,
+    };
+  });
 
   db.discounts = db.discounts ?? [];
   db.installmentPlans = db.installmentPlans ?? [];
@@ -1516,6 +1744,7 @@ export interface FeePreviewLine {
   categoryId: string;
   categoryName: string;
   label: string;
+  feeKind: FeeKind;
   periodicity: FeePeriodicity;
   periods: number;
   gross: number;
@@ -1526,8 +1755,11 @@ export interface FeePreviewLine {
 export interface EnrollmentPreview {
   classId: string;
   academicYearId: string;
+  enrollmentKind: EnrollmentKind;
   items: FeePreviewLine[];
   totals: { gross: number; discount: number; net: number };
+  /** Totaux nets par nature de frais (inscription, réinscription, scolarité, autre). */
+  kindTotals: Record<FeeKind, number>;
   policy: PaymentPolicy | null;
   minInitialAmount: number;
   existingDiscounts: Discount[];
@@ -1538,6 +1770,7 @@ export function computeEnrollmentPreview(
   classId: string,
   academicYearId: string,
   studentId?: string,
+  enrollmentKind: EnrollmentKind = 'all',
 ): EnrollmentPreview {
   const schoolClass = db.classes.find((item) => item.id === classId);
   if (!schoolClass) throw financeError('Classe introuvable.');
@@ -1546,6 +1779,7 @@ export function computeEnrollmentPreview(
     (fee) =>
       fee.active &&
       fee.academicYearId === academicYearId &&
+      feeAppliesToEnrollment(fee, enrollmentKind) &&
       (fee.classId === classId ||
         (fee.classId === null && fee.levelId === levelId) ||
         (fee.classId === null && fee.levelId === null)),
@@ -1583,6 +1817,7 @@ export function computeEnrollmentPreview(
       categoryId: structure.categoryId,
       categoryName: category?.name ?? 'Autres frais',
       label: structure.label,
+      feeKind: normalizeFeeKind(structure.feeKind ?? 'autre'),
       periodicity: structure.periodicity,
       periods: schedule.length,
       gross,
@@ -1598,6 +1833,10 @@ export function computeEnrollmentPreview(
     }),
     { gross: 0, discount: 0, net: 0 },
   );
+  const kindTotals: Record<FeeKind, number> = { inscription: 0, reinscription: 0, scolarite: 0, autre: 0 };
+  items.forEach((item) => {
+    kindTotals[item.feeKind] += item.net;
+  });
   const policy = resolvePaymentPolicy(db, academicYearId, { classId });
   const minInitialAmount = policy
     ? policy.minInitialType === 'pourcentage'
@@ -1607,8 +1846,10 @@ export function computeEnrollmentPreview(
   return {
     classId,
     academicYearId,
+    enrollmentKind,
     items,
     totals,
+    kindTotals,
     policy,
     minInitialAmount,
     existingDiscounts: studentId
@@ -1628,6 +1869,8 @@ export interface EnrollmentDiscountInput {
 }
 
 export interface EnrollmentFinanceOptions {
+  /** Inscription (nouvel élève) ou réinscription (ancien élève). */
+  enrollmentKind?: EnrollmentKind;
   initialPayment?: {
     amount?: number;
     method?: PaymentMethod;
@@ -1637,6 +1880,8 @@ export interface EnrollmentFinanceOptions {
     payerName?: string;
     transactionRef?: string;
     idempotencyKey?: string;
+    /** Nature des frais à régler en priorité (scolarité, inscription…). */
+    feeKind?: FeeKind;
     overpaymentReason?: string;
   } | null;
   discounts?: EnrollmentDiscountInput[];
@@ -1710,7 +1955,8 @@ export function applyEnrollmentFinances(
     });
   }
 
-  const fees = buildStudentFees(db, student, academicYearId, actor);
+  const enrollmentKind = options.enrollmentKind ?? 'inscription';
+  const fees = buildStudentFees(db, student, academicYearId, actor, enrollmentKind);
   const invoices = generateStudentInvoices(db, student, academicYearId, actor);
 
   let payment: Payment | null = null;
@@ -1720,7 +1966,7 @@ export function applyEnrollmentFinances(
     const amount = Math.round(Number(options.initialPayment.amount) || 0);
     if (amount > 0) {
       if (student.classId && policy && !override) {
-        const preview = computeEnrollmentPreview(db, student.classId, academicYearId, student.id);
+        const preview = computeEnrollmentPreview(db, student.classId, academicYearId, student.id, enrollmentKind);
         if (preview.minInitialAmount > 0 && amount < preview.minInitialAmount) {
           throw financeError(
             `Le montant minimum à verser à l’inscription est de ${preview.minInitialAmount.toLocaleString('fr-FR')} FCFA (politique de paiement).`,
@@ -1739,6 +1985,7 @@ export function applyEnrollmentFinances(
           payerName: options.initialPayment.payerName,
           transactionRef: options.initialPayment.transactionRef,
           idempotencyKey: options.initialPayment.idempotencyKey,
+          feeKind: options.initialPayment.feeKind,
           overpaymentReason: options.initialPayment.overpaymentReason,
         },
         actor,
@@ -1753,6 +2000,12 @@ export function applyEnrollmentFinances(
     if (policy && !policy.allowInstallments && !override) {
       throw financeError('Les échéanciers ne sont pas autorisés par la politique de paiement.');
     }
+    const openNow = openInvoicesForStudent(db, student.id, academicYearId);
+    const planFeeKind: FeeKind | undefined = openNow.some(
+      (invoice) => normalizeFeeKind(invoice.feeKind ?? 'autre') === 'scolarite',
+    )
+      ? 'scolarite'
+      : undefined;
     plan = createCustomSchedule(
       db,
       {
@@ -1761,6 +2014,7 @@ export function applyEnrollmentFinances(
         installments: options.plan.installments,
         label: options.plan.label,
         note: options.plan.note || 'Plan de paiement défini à l’inscription',
+        feeKind: planFeeKind,
       },
       actor,
     );
@@ -1818,6 +2072,7 @@ function createPlanRecords(
     note: string;
     actor: string;
     previousPlanId?: string | null;
+    feeKind?: FeeKind;
   },
 ): InstallmentPlan {
   const { student, academicYearId, installments, actor } = params;
@@ -1859,6 +2114,7 @@ function createPlanRecords(
       discountAmount: 0,
       amount,
       periodicity: 'unique',
+      feeKind: params.feeKind ?? 'autre',
       periodLabel: `Tranche ${index + 1}/${count}`,
       periodKey: `${planId}|t${index + 1}`,
       dueDate: entry.dueDate,
@@ -1934,6 +2190,7 @@ export function createCustomSchedule(
     installments: ScheduleInstallmentInput[];
     label?: string;
     note?: string;
+    feeKind?: FeeKind;
   },
   actor: string,
 ): InstallmentPlan {
@@ -1944,7 +2201,7 @@ export function createCustomSchedule(
   }
   const installments = validateScheduleInstallments(input.installments);
   const total = installments.reduce((sum, entry) => sum + entry.amount, 0);
-  const open = openInvoicesForStudent(db, student.id, input.academicYearId);
+  const open = openInvoicesForStudent(db, student.id, input.academicYearId, input.feeKind);
   if (open.length === 0) throw financeError('Aucune dette ouverte à échelonner.');
   const openBalance = open.reduce((sum, invoice) => sum + invoiceBalance(invoice, db.payments), 0);
   if (openBalance <= 0) throw financeError('Aucune dette ouverte à échelonner.');
@@ -1962,6 +2219,7 @@ export function createCustomSchedule(
     label,
     note: input.note ?? '',
     actor,
+    feeKind: input.feeKind,
   });
 }
 

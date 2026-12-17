@@ -137,6 +137,8 @@ export function buildReportCardBodyHtml(report: ReportCardData, settings: School
       </div>
     </header>
 
+    ${report.complete === false ? `<div style="margin-top:8px;border:1px solid #f59e0b;background:#fffbeb;color:#92400e;border-radius:6px;padding:6px 9px;font-size:9.5px;font-weight:600;">Bulletin provisoire — ${report.missingSubjects ?? 'certaines'} matière(s) sans note. La moyenne et le rang affichés ne sont pas définitifs.</div>` : ''}
+
     <section class="rc-student">
       <div><p class="label">Nom et prénom</p><p class="value">${esc(report.student.lastName)} ${esc(report.student.firstName)}</p></div>
       <div><p class="label">Matricule</p><p class="value">${esc(report.student.matricule)}</p></div>

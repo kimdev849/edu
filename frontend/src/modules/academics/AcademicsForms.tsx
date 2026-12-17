@@ -8,7 +8,7 @@ import { useToast } from '@/hooks/useToast';
 import { academicsService } from '@/services/academics.service';
 import type { StaffDirectoryEntry } from '@/services/staff.service';
 import { CYCLE_LABELS } from '@/config/labels';
-import { currentSchoolYearRange, findCurrentAcademicYear } from '@/utils/academic';
+import { currentSchoolYearRange, findCurrentAcademicYear, resolveCoefficient } from '@/utils/academic';
 import { DEFAULT_CLASS_SECTIONS } from '@/data/defaults';
 import { cn } from '@/utils/format';
 
@@ -22,12 +22,23 @@ interface BaseModalProps {
 // Année scolaire
 // ---------------------------------------------------------------------------
 
-export function YearFormModal({ open, onClose, onSaved, year }: BaseModalProps & { year: AcademicYear | null }) {
+export function YearFormModal({
+  open,
+  onClose,
+  onSaved,
+  year,
+  years = [],
+  classes = [],
+}: BaseModalProps & { year: AcademicYear | null; years?: AcademicYear[]; classes?: SchoolClass[] }) {
   const toast = useToast();
   const [name, setName] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [isActive, setIsActive] = useState(false);
+  const [copyFromYearId, setCopyFromYearId] = useState('');
+  const [copyRows, setCopyRows] = useState<
+    Array<{ sourceClassId: string; name: string; registrationFee: string; reRegistrationFee: string; tuitionFee: string }>
+  >([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -38,7 +49,27 @@ export function YearFormModal({ open, onClose, onSaved, year }: BaseModalProps &
     setStartDate(year?.startDate ?? range.startDate);
     setEndDate(year?.endDate ?? range.endDate);
     setIsActive(year?.isActive ?? true);
+    setCopyFromYearId('');
+    setCopyRows([]);
   }, [open, year]);
+
+  useEffect(() => {
+    if (!copyFromYearId) {
+      setCopyRows([]);
+      return;
+    }
+    setCopyRows(
+      classes
+        .filter((schoolClass) => schoolClass.academicYearId === copyFromYearId && !schoolClass.archivedAt)
+        .map((schoolClass) => ({
+          sourceClassId: schoolClass.id,
+          name: schoolClass.name,
+          registrationFee: String(schoolClass.registrationFee ?? 0),
+          reRegistrationFee: String(schoolClass.reRegistrationFee ?? 0),
+          tuitionFee: String(schoolClass.tuitionFee ?? 0),
+        })),
+    );
+  }, [copyFromYearId, classes]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -52,8 +83,23 @@ export function YearFormModal({ open, onClose, onSaved, year }: BaseModalProps &
     }
     setSaving(true);
     try {
-      if (year) await academicsService.updateYear(year.id, { name, startDate, endDate, isActive });
-      else await academicsService.createYear({ name, startDate, endDate, isActive });
+      if (year) {
+        await academicsService.updateYear(year.id, { name, startDate, endDate, isActive });
+      } else {
+        const created = await academicsService.createYear({ name, startDate, endDate, isActive });
+        if (copyFromYearId && copyRows.length > 0) {
+          await academicsService.copyClassesToYear(created.id, {
+            fromYearId: copyFromYearId,
+            classes: copyRows.map((row) => ({
+              sourceClassId: row.sourceClassId,
+              name: row.name.trim(),
+              registrationFee: Number(row.registrationFee) || 0,
+              reRegistrationFee: Number(row.reRegistrationFee) || 0,
+              tuitionFee: Number(row.tuitionFee) || 0,
+            })),
+          });
+        }
+      }
       toast.success(year ? 'Année scolaire mise à jour.' : 'Année scolaire créée.');
       onSaved();
       onClose();
@@ -69,7 +115,7 @@ export function YearFormModal({ open, onClose, onSaved, year }: BaseModalProps &
       open={open}
       onClose={onClose}
       title={year ? 'Modifier l’année scolaire' : 'Nouvelle année scolaire'}
-      size="sm"
+      size="md"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Annuler</Button>
@@ -84,6 +130,69 @@ export function YearFormModal({ open, onClose, onSaved, year }: BaseModalProps &
           <Input label="Fin" type="date" required value={endDate} onChange={(event) => setEndDate(event.target.value)} />
         </div>
         <Toggle checked={isActive} onChange={setIsActive} label="Année active" description="Une seule année peut être active à la fois." />
+        {!year ? (
+          <div className="space-y-3 rounded-lg border border-slate-100 bg-slate-50/50 p-3">
+            <Select
+              label="Reprendre les classes d’une année précédente (facultatif)"
+              value={copyFromYearId}
+              onChange={(event) => setCopyFromYearId(event.target.value)}
+            >
+              <option value="">Ne pas reprendre de classes</option>
+              {years.map((item) => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </Select>
+            {copyRows.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-[11px] text-slate-500">
+                  Ajustez les tarifs pour la nouvelle année. Les factures de l’année précédente ne sont pas modifiées.
+                </p>
+                {copyRows.map((row, index) => (
+                  <div key={row.sourceClassId} className="rounded-md border border-slate-200 bg-white p-2.5">
+                    <p className="mb-2 text-xs font-semibold text-navy-900">{row.name}</p>
+                    <div className="grid grid-cols-3 gap-2">
+                      <Input
+                        label="Inscription"
+                        type="number"
+                        min={0}
+                        value={row.registrationFee}
+                        onChange={(event) =>
+                          setCopyRows((current) =>
+                            current.map((item, i) => (i === index ? { ...item, registrationFee: event.target.value } : item)),
+                          )
+                        }
+                      />
+                      <Input
+                        label="Réinscription"
+                        type="number"
+                        min={0}
+                        value={row.reRegistrationFee}
+                        onChange={(event) =>
+                          setCopyRows((current) =>
+                            current.map((item, i) => (i === index ? { ...item, reRegistrationFee: event.target.value } : item)),
+                          )
+                        }
+                      />
+                      <Input
+                        label="Scolarité"
+                        type="number"
+                        min={0}
+                        value={row.tuitionFee}
+                        onChange={(event) =>
+                          setCopyRows((current) =>
+                            current.map((item, i) => (i === index ? { ...item, tuitionFee: event.target.value } : item)),
+                          )
+                        }
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : copyFromYearId ? (
+              <p className="text-[11px] text-slate-400">Cette année ne contient aucune classe active à reprendre.</p>
+            ) : null}
+          </div>
+        ) : null}
       </form>
     </Modal>
   );
@@ -195,7 +304,7 @@ export function LevelFormModal({ open, onClose, onSaved, level }: BaseModalProps
     }
     setSaving(true);
     try {
-      const payload = { name: name.trim(), cycle, order: Number(order) };
+      const payload = { name: name.trim(), cycle, order: Number(order), active: level?.active ?? true };
       if (level) await academicsService.updateLevel(level.id, payload);
       else await academicsService.createLevel(payload);
       toast.success('Niveau enregistré.');
@@ -254,12 +363,14 @@ export function ClassFormModal({
   years,
   staff,
   series = [],
+  subjects = [],
 }: BaseModalProps & {
   schoolClass: SchoolClass | null;
   levels: Level[];
   years: AcademicYear[];
   staff: StaffDirectoryEntry[];
   series?: Array<{ id: string; name: string; levelIds: string[] }>;
+  subjects?: Subject[];
 }) {
   const toast = useToast();
   const [name, setName] = useState('');
@@ -269,19 +380,65 @@ export function ClassFormModal({
   const [mainTeacherId, setMainTeacherId] = useState('');
   const [room, setRoom] = useState('');
   const [capacity, setCapacity] = useState('30');
+  const [registrationFee, setRegistrationFee] = useState('0');
+  const [reRegistrationFee, setReRegistrationFee] = useState('0');
   const [tuitionFee, setTuitionFee] = useState('200000');
+  const [active, setActive] = useState(true);
+  const [subjectCoefficients, setSubjectCoefficients] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const selectableLevels = levels.filter(
+    (level) => level.active !== false || level.id === schoolClass?.levelId,
+  );
+  const availableClassSubjects = subjects.filter(
+    (subject) => subject.levelIds.length === 0 || subject.levelIds.includes(levelId),
+  );
+
+  const defaultSubjectCoefficients = (targetLevelId: string): Record<string, string> => {
+    const list = subjects.filter(
+      (subject) => subject.levelIds.length === 0 || subject.levelIds.includes(targetLevelId),
+    );
+    const next: Record<string, string> = {};
+    list.forEach((subject) => {
+      next[subject.id] = String(
+        resolveCoefficient(subject, targetLevelId, serieId || null, schoolClass?.id ?? null),
+      );
+    });
+    return next;
+  };
+
+  const initialSubjectCoefficients = (targetLevelId: string): Record<string, string> => {
+    if (!schoolClass) return defaultSubjectCoefficients(targetLevelId);
+    if (!Array.isArray(schoolClass.subjectIds)) return defaultSubjectCoefficients(targetLevelId);
+    const selected = new Set(schoolClass.subjectIds);
+    const next: Record<string, string> = {};
+    subjects
+      .filter((subject) => subject.levelIds.length === 0 || subject.levelIds.includes(targetLevelId))
+      .forEach((subject) => {
+        if (!selected.has(subject.id)) return;
+        next[subject.id] = String(
+          resolveCoefficient(subject, targetLevelId, schoolClass.serieId ?? null, schoolClass.id),
+        );
+      });
+    return next;
+  };
 
   useEffect(() => {
     if (!open) return;
+    const defaultLevel =
+      levels.find((level) => level.active !== false)?.id ?? levels[0]?.id ?? '';
     setName(schoolClass?.name ?? '');
-    setLevelId(schoolClass?.levelId ?? levels[0]?.id ?? '');
+    setLevelId(schoolClass?.levelId ?? defaultLevel);
     setSerieId(schoolClass?.serieId ?? '');
     setYearId(schoolClass?.academicYearId ?? findCurrentAcademicYear(years)?.id ?? '');
     setMainTeacherId(schoolClass?.mainTeacherId ?? '');
     setRoom(schoolClass?.room ?? '');
-    setCapacity(String(schoolClass?.capacity ?? 30));
-    setTuitionFee(String(schoolClass?.tuitionFee ?? 200000));
+    setCapacity(schoolClass?.capacity ? String(schoolClass.capacity) : '');
+    setRegistrationFee(String(schoolClass?.registrationFee ?? 0));
+    setReRegistrationFee(String(schoolClass?.reRegistrationFee ?? 0));
+    setTuitionFee(String(schoolClass ? schoolClass.tuitionFee : 200000));
+    setActive(schoolClass?.active !== false);
+    setSubjectCoefficients(initialSubjectCoefficients(schoolClass?.levelId ?? defaultLevel));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, schoolClass, levels, years]);
 
   const selectedLevel = levels.find((level) => level.id === levelId);
@@ -296,6 +453,24 @@ export function ClassFormModal({
       toast.error('Renseignez le nom, le niveau et l’année scolaire.');
       return;
     }
+    if (selectedLevel && selectedLevel.active === false && selectedLevel.id !== schoolClass?.levelId) {
+      toast.error('Ce niveau est désactivé : activez-le ou choisissez un niveau actif.');
+      return;
+    }
+    const selectedSubjects = availableClassSubjects.filter(
+      (subject) => subjectCoefficients[subject.id] !== undefined,
+    );
+    if (availableClassSubjects.length > 0 && selectedSubjects.length === 0) {
+      toast.error('Sélectionnez au moins une matière enseignée dans cette classe.');
+      return;
+    }
+    const invalidSubject = selectedSubjects.find(
+      (subject) => !(Number(subjectCoefficients[subject.id]) > 0),
+    );
+    if (invalidSubject) {
+      toast.error(`Le coefficient de ${invalidSubject.name} doit être supérieur à 0.`);
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -305,8 +480,15 @@ export function ClassFormModal({
         academicYearId: yearId,
         mainTeacherId: mainTeacherId || null,
         room,
-        capacity: Number(capacity),
-        tuitionFee: Number(tuitionFee),
+        capacity: capacity.trim() === '' ? 0 : Number(capacity),
+        registrationFee: Number(registrationFee) || 0,
+        reRegistrationFee: Number(reRegistrationFee) || 0,
+        tuitionFee: Number(tuitionFee) || 0,
+        active,
+        subjects: selectedSubjects.map((subject) => ({
+          subjectId: subject.id,
+          coefficient: Number(subjectCoefficients[subject.id]),
+        })),
       };
       if (schoolClass) await academicsService.updateClass(schoolClass.id, payload);
       else await academicsService.createClass(payload);
@@ -325,7 +507,7 @@ export function ClassFormModal({
       open={open}
       onClose={onClose}
       title={schoolClass ? 'Modifier la classe' : 'Nouvelle classe'}
-      size="md"
+      size="lg"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Annuler</Button>
@@ -349,10 +531,19 @@ export function ClassFormModal({
               <option key={preset} value={preset} />
             ))}
           </datalist>
-          <Select label="Niveau" required value={levelId} onChange={(event) => setLevelId(event.target.value)}>
+          <Select
+            label="Niveau de rattachement"
+            required
+            value={levelId}
+            onChange={(event) => {
+              const nextLevelId = event.target.value;
+              setLevelId(nextLevelId);
+              setSubjectCoefficients(defaultSubjectCoefficients(nextLevelId));
+            }}
+          >
             <option value="">Sélectionner…</option>
-            {levels.map((level) => (
-              <option key={level.id} value={level.id}>{level.name}</option>
+            {selectableLevels.map((level) => (
+              <option key={level.id} value={level.id}>{level.name} — {CYCLE_LABELS[level.cycle]}</option>
             ))}
           </Select>
           <Select label="Année scolaire" required value={yearId} onChange={(event) => setYearId(event.target.value)}>
@@ -383,16 +574,122 @@ export function ClassFormModal({
               ))}
           </Select>
           <Input label="Salle" value={room} onChange={(event) => setRoom(event.target.value)} placeholder="Salle 10" />
-          <Input label="Capacité" type="number" min={1} value={capacity} onChange={(event) => setCapacity(event.target.value)} />
           <Input
-            label="Frais de scolarité annuels (FCFA)"
+            label="Effectif maximal (facultatif)"
             type="number"
             min={0}
-            value={tuitionFee}
-            onChange={(event) => setTuitionFee(event.target.value)}
-            fieldClassName="sm:col-span-2"
+            value={capacity}
+            onChange={(event) => setCapacity(event.target.value)}
+            placeholder="Non défini"
           />
         </div>
+        <div className="space-y-3 rounded-lg border border-emerald-100 bg-emerald-50/30 p-3">
+          <div>
+            <h4 className="text-xs font-semibold text-navy-900">Matières et coefficients par défaut</h4>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              Cochez les matières enseignées dans cette classe et ajustez leur coefficient. Ils seront
+              préremplis automatiquement dans les bulletins de la classe.
+            </p>
+          </div>
+          {availableClassSubjects.length === 0 ? (
+            <p className="text-[11px] text-slate-500">
+              Aucune matière n’est rattachée à ce niveau. Enregistrez d’abord les matières dans l’onglet
+              « Matières ».
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {availableClassSubjects.map((subject) => {
+                const checked = subjectCoefficients[subject.id] !== undefined;
+                return (
+                  <div
+                    key={subject.id}
+                    className="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-2.5 py-2"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSubjectCoefficients((current) => {
+                          const next = { ...current };
+                          if (checked) delete next[subject.id];
+                          else {
+                            next[subject.id] = String(
+                              resolveCoefficient(subject, levelId, serieId || null, schoolClass?.id ?? null),
+                            );
+                          }
+                          return next;
+                        })
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-royal-600"
+                      aria-label={`Enseigner ${subject.name}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-navy-900">{subject.name}</p>
+                      <p className="text-[10px] text-slate-400">Coefficient par défaut : {subject.coefficient}</p>
+                    </div>
+                    <input
+                      type="number"
+                      min={1}
+                      step={0.5}
+                      disabled={!checked}
+                      value={subjectCoefficients[subject.id] ?? ''}
+                      onChange={(event) =>
+                        setSubjectCoefficients((current) => ({
+                          ...current,
+                          [subject.id]: event.target.value,
+                        }))
+                      }
+                      className="h-8 w-20 rounded-md border border-line px-2 text-right text-xs tabular disabled:bg-slate-50 disabled:text-slate-400"
+                      aria-label={`Coefficient de ${subject.name}`}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="space-y-3 rounded-lg border border-royal-100 bg-royal-50/40 p-3">
+          <div>
+            <h4 className="text-xs font-semibold text-navy-900">Paramétrage des frais scolaires</h4>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              Ces tarifs sont associés à cette classe pour l’année scolaire sélectionnée et appliqués
+              automatiquement à l’inscription (frais d’inscription + scolarité) ou à la réinscription
+              (frais de réinscription + scolarité).
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Input
+              label="A. Frais d’inscription"
+              type="number"
+              min={0}
+              value={registrationFee}
+              onChange={(event) => setRegistrationFee(event.target.value)}
+              hint="Nouvel élève, première inscription"
+            />
+            <Input
+              label="B. Frais de réinscription"
+              type="number"
+              min={0}
+              value={reRegistrationFee}
+              onChange={(event) => setReRegistrationFee(event.target.value)}
+              hint="Ancien élève, nouvelle année"
+            />
+            <Input
+              label="C. Frais de scolarité annuels"
+              type="number"
+              min={0}
+              value={tuitionFee}
+              onChange={(event) => setTuitionFee(event.target.value)}
+              hint="Écolage total de l’année"
+            />
+          </div>
+        </div>
+        <Toggle
+          checked={active}
+          onChange={setActive}
+          label="Classe active"
+          description="Une classe inactive n’apparaît plus dans les inscriptions, sans supprimer ses données historiques."
+        />
       </form>
     </Modal>
   );

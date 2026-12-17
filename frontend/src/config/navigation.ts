@@ -136,6 +136,12 @@ export const NAV_GROUPS: NavGroup[] = [
     title: 'Notes',
     items: [
       {
+        label: 'Saisie simplifiée bulletins',
+        path: '/academics/bulletin-entry',
+        icon: ClipboardCheck,
+        permission: 'grades.manage',
+      },
+      {
         label: 'Saisie des notes',
         path: '/academics/grades',
         icon: ClipboardCheck,

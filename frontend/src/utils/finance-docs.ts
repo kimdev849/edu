@@ -244,25 +244,37 @@ export function buildReceiptHtml(
   settings: SchoolIdentity,
   yearName: string,
   remainingBalance?: number | null,
+  meta?: { paidBefore?: number | null; totalDue?: number | null; nature?: string },
 ): string {
+  const balance = remainingBalance !== undefined && remainingBalance !== null ? remainingBalance : null;
+  const isPartial = balance !== null && balance > 0;
+  const nature =
+    meta?.nature ||
+    (payment.allocationsDetailed.length > 0
+      ? payment.allocationsDetailed.map((item) => item.label).filter(Boolean).join(' · ')
+      : payment.invoiceLabel) ||
+    'Règlement de scolarité';
+  const settlementLabel = isPartial ? 'Paiement partiel' : 'Paiement intégral';
   return `
-    ${header(settings, 'Reçu de paiement')}
+    ${header(settings, isPartial ? 'Reçu de paiement partiel' : 'Reçu de paiement intégral')}
     <div class="meta">
-      <div><span>Numéro de reçu</span><span>${esc(payment.receiptNumber)}</span></div>
+      <div><span>Référence / numéro de reçu</span><span>${esc(payment.receiptNumber)}</span></div>
       <div><span>Date et heure</span><span>${esc(formatDateTime(payment.date))}</span></div>
       <div><span>Élève</span><span>${esc(payment.studentName)}</span></div>
       <div><span>Matricule</span><span>${esc(payment.matricule)}</span></div>
       <div><span>Classe</span><span>${esc(payment.className)}</span></div>
       <div><span>Année scolaire</span><span>${esc(yearName)}</span></div>
       <div><span>Payeur</span><span>${esc(payment.payerName || '—')}</span></div>
-      <div><span>Nature du paiement</span><span>${esc(payment.method === 'autre' ? payment.methodLabel : 'Règlement de scolarité')}</span></div>
+      <div><span>Nature du paiement</span><span>${esc(nature)}</span></div>
       <div><span>Mode de paiement</span><span>${esc(payment.methodLabel)}</span></div>
       <div><span>Référence de transaction</span><span>${esc(payment.transactionRef || '—')}</span></div>
       <div><span>Encaissé par</span><span>${esc(payment.recordedBy)}</span></div>
-      ${remainingBalance !== undefined && remainingBalance !== null ? `<div><span>Montant restant à payer</span><span>${formatCurrency(remainingBalance)}</span></div>` : ''}
+      ${meta?.paidBefore !== undefined && meta?.paidBefore !== null ? `<div><span>Déjà payé avant cette opération</span><span>${formatCurrency(meta.paidBefore)}</span></div>` : ''}
+      ${meta?.totalDue !== undefined && meta?.totalDue !== null ? `<div><span>Total dû</span><span>${formatCurrency(meta.totalDue)}</span></div>` : ''}
+      ${balance !== null ? `<div><span>Solde restant après paiement</span><span>${formatCurrency(balance)}</span></div>` : ''}
     </div>
     <table>
-      <thead><tr><th>Facture réglée</th><th class="right">Montant affecté</th></tr></thead>
+      <thead><tr><th>Facture / échéance réglée</th><th class="right">Montant affecté</th></tr></thead>
       <tbody>
         ${(payment.allocationsDetailed.length > 0
           ? payment.allocationsDetailed
@@ -276,8 +288,11 @@ export function buildReceiptHtml(
       </tbody>
     </table>
     <div class="totals">
-      <div class="grand"><span>Montant reçu</span><span>${formatCurrency(payment.amount)}</span></div>
+      ${meta?.paidBefore !== undefined && meta?.paidBefore !== null ? `<div><span>Déjà payé avant</span><span>${formatCurrency(meta.paidBefore)}</span></div>` : ''}
+      <div class="grand"><span>Montant payé</span><span>${formatCurrency(payment.amount)}</span></div>
+      ${balance !== null ? `<div><span>Solde restant après paiement</span><span>${formatCurrency(balance)}</span></div>` : ''}
     </div>
+    <p class="badge ${isPartial ? '' : 'paid'}" style="margin-top:12px">${esc(settlementLabel)}${isPartial && balance !== null ? ` — il reste ${formatCurrency(balance)} à régler` : ' — solde soldé'}</p>
     ${payment.status === 'annule' ? `<p class="badge cancelled">Reçu annulé${payment.cancelReason ? ` — ${esc(payment.cancelReason)}` : ''}</p>` : ''}
     ${payment.note ? `<p class="muted">Observation : ${esc(payment.note)}</p>` : ''}
     <div class="signature"><div>Signature de l’établissement</div><div>Signature du responsable</div></div>

@@ -41,6 +41,8 @@ export const ATTENDANCE_TONES: Record<AttendanceStatus, Tone> = {
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   espece: 'Espèces',
+  mtn_momo: 'MTN Mobile Money',
+  airtel_money: 'Airtel Money',
   mobile: 'Mobile money',
   virement: 'Virement bancaire',
   cheque: 'Chèque',
@@ -82,6 +84,7 @@ export const STAFF_ROLE_LABELS: Record<StaffRole, string> = {
 };
 
 export const CYCLE_LABELS: Record<Cycle, string> = {
+  maternelle: 'Maternelle',
   primaire: 'Primaire',
   college: 'Collège',
   lycee: 'Lycée',

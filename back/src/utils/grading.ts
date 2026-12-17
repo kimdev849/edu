@@ -116,9 +116,23 @@ export function periodsForCycle(db: Database, yearId: string, cycle: Cycle): Ter
   return applicable.filter((term) => term.kind !== 'mois');
 }
 
-function subjectApplicable(subject: Subject, levelId: string | undefined, hasGrade: boolean): boolean {
+function subjectApplicable(
+  subject: Subject,
+  levelId: string | undefined,
+  hasGrade: boolean,
+  allowedSubjectIds?: Set<string> | null,
+): boolean {
   if (hasGrade) return true;
+  if (allowedSubjectIds && allowedSubjectIds.size > 0) return allowedSubjectIds.has(subject.id);
   return Boolean(levelId && subject.levelIds.includes(levelId));
+}
+
+export function subjectsForClass(db: Database, schoolClass: SchoolClass): Subject[] {
+  if (Array.isArray(schoolClass.subjectIds) && schoolClass.subjectIds.length > 0) {
+    const selected = new Set(schoolClass.subjectIds);
+    return db.subjects.filter((subject) => selected.has(subject.id));
+  }
+  return db.subjects.filter((subject) => subject.levelIds.includes(schoolClass.levelId));
 }
 
 function computeSubjectResult(
@@ -130,6 +144,7 @@ function computeSubjectResult(
   serieId: string | null | undefined,
   evaluationTypes: EvaluationType[],
   classId?: string | null,
+  allowedSubjectIds?: Set<string> | null,
 ): ReportCardSubjectResult | null {
   const exempted = (db.gradeExemptions ?? []).some(
     (entry) => entry.studentId === studentId && entry.subjectId === subject.id && entry.termId === termId,
@@ -137,9 +152,18 @@ function computeSubjectResult(
   const subjectGrades = db.grades.filter(
     (grade) => grade.studentId === studentId && grade.subjectId === subject.id && grade.termId === termId,
   );
-  if (!subjectApplicable(subject, levelId, subjectGrades.length > 0)) return null;
+  if (!subjectApplicable(subject, levelId, subjectGrades.length > 0, allowedSubjectIds)) return null;
 
-  const coefficient = resolveSubjectCoefficient(subject, levelId, serieId, classId);
+  const override = (db.reportCardCoefficients ?? []).find(
+    (entry) =>
+      entry.studentId === studentId &&
+      entry.termId === termId &&
+      entry.subjectId === subject.id &&
+      Number(entry.coefficient) > 0,
+  );
+  const coefficient = override
+    ? Number(override.coefficient)
+    : resolveSubjectCoefficient(subject, levelId, serieId, classId);
   if (exempted) {
     return {
       subject,
@@ -222,6 +246,10 @@ export function computeStudentResult(
 ): StudentComputation {
   const cycle = cycleOfClass(db, schoolClass);
   const evaluationTypes = evaluationTypesOf(db, cycle);
+  const allowedSubjectIds =
+    Array.isArray(schoolClass.subjectIds) && schoolClass.subjectIds.length > 0
+      ? new Set(schoolClass.subjectIds)
+      : null;
   const results = db.subjects
     .map((subject) =>
       computeSubjectResult(
@@ -233,6 +261,7 @@ export function computeStudentResult(
         schoolClass.serieId ?? null,
         evaluationTypes,
         schoolClass.id,
+        allowedSubjectIds,
       ),
     )
     .filter((result): result is ReportCardSubjectResult => result !== null);
@@ -330,8 +359,16 @@ export function computeAnnualAverage(
     if (settings.yearlyRule === 'moyenne_generale') {
       const evaluationTypes = evaluationTypesOf(db, cycle);
       const subjectAverages: Array<{ subject: Subject; average: number }> = [];
+      const allowedSubjectIds =
+        Array.isArray(schoolClass.subjectIds) && schoolClass.subjectIds.length > 0
+          ? new Set(schoolClass.subjectIds)
+          : null;
       db.subjects.forEach((subject) => {
-        if (!subject.levelIds.includes(schoolClass.levelId)) return;
+        if (allowedSubjectIds) {
+          if (!allowedSubjectIds.has(subject.id)) return;
+        } else if (!subject.levelIds.includes(schoolClass.levelId)) {
+          return;
+        }
         const grades = db.grades.filter(
           (grade) =>
             grade.studentId === student.id &&
@@ -406,6 +443,9 @@ export function buildReportCard(
     records.filter((record) => record.status === status).length;
   const mainTeacher = db.staff.find((member) => member.id === schoolClass.mainTeacherId);
   const appreciation = appreciationFor(computed.average, computed.hasGrades, settings);
+  const missingSubjects = computed.results.filter(
+    (result) => !result.exempted && !result.hasGrades,
+  ).length;
 
   return {
     student,
@@ -419,6 +459,8 @@ export function buildReportCard(
     average: computed.average,
     totalCoefficients: computed.totalCoefficients,
     hasGrades: computed.hasGrades,
+    missingSubjects,
+    complete: computed.results.length > 0 && missingSubjects === 0,
     rank: rankEntry?.rank ?? 0,
     classSize: db.students.filter(
       (item) => item.classId === schoolClass.id && item.status === 'actif',

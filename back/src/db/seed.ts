@@ -65,6 +65,7 @@ export function seedDatabase(): Database {
     gradeExemptions: [],
     gradingSettings: createDefaultGradingSettings(),
     reportCardSnapshots: [],
+    reportCardCoefficients: [],
     students: [],
     staff: [],
     users: [createSuperAdmin()],

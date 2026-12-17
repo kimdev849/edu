@@ -12,6 +12,7 @@ const StudentDetailPage = lazy(() => import('@/pages/students/StudentDetailPage'
 const StaffPage = lazy(() => import('@/pages/staff/StaffPage').then((module) => ({ default: module.StaffPage })));
 const AcademicsPage = lazy(() => import('@/pages/academics/AcademicsPage').then((module) => ({ default: module.AcademicsPage })));
 const GradesPage = lazy(() => import('@/pages/academics/GradesPage').then((module) => ({ default: module.GradesPage })));
+const BulletinEntryPage = lazy(() => import('@/pages/academics/BulletinEntryPage').then((module) => ({ default: module.BulletinEntryPage })));
 const RankingsPage = lazy(() => import('@/pages/academics/RankingsPage').then((module) => ({ default: module.RankingsPage })));
 const ReportCardsPage = lazy(() => import('@/pages/academics/ReportCardsPage').then((module) => ({ default: module.ReportCardsPage })));
 const GradingSettingsPage = lazy(() => import('@/pages/academics/GradingSettingsPage').then((module) => ({ default: module.GradingSettingsPage })));
@@ -154,6 +155,14 @@ export function App() {
             element={
               <RequirePermission permission="grades.manage">
                 <GradesPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="academics/bulletin-entry"
+            element={
+              <RequirePermission permission="grades.manage">
+                <BulletinEntryPage />
               </RequirePermission>
             }
           />

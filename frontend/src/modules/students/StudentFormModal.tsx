@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, GraduationCap, UserRound, Users } from 'lucide-react';
-import type { Gender, PaymentMethod, SchoolClass, Student, StudentStatus } from '@/types';
+import type { Gender, Level, PaymentMethod, SchoolClass, Student, StudentStatus } from '@/types';
 import type { EnrollmentPreview } from '@/services/finance.service';
 import { Button } from '@/components/ui/Button';
 import { Input, Select, Textarea } from '@/components/ui/Input';
@@ -17,6 +17,7 @@ interface StudentFormModalProps {
   onClose: () => void;
   student: Student | null;
   classes: SchoolClass[];
+  levels?: Level[];
   onSaved: () => void;
 }
 
@@ -95,7 +96,7 @@ interface PlanRow {
 
 type DiscountType = '' | 'montant' | 'pourcentage' | 'bourse' | 'exoneration';
 
-export function StudentFormModal({ open, onClose, student, classes, onSaved }: StudentFormModalProps) {
+export function StudentFormModal({ open, onClose, student, classes, levels = [], onSaved }: StudentFormModalProps) {
   const toast = useToast();
   const [form, setForm] = useState<FormState>(emptyForm);
   const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({});
@@ -118,6 +119,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
   const [paymentRef, setPaymentRef] = useState('');
   const [payerName, setPayerName] = useState('');
   const [planMode, setPlanMode] = useState<'1' | '2' | '3' | '4' | 'custom' | 'none'>('4');
+  const [paymentTarget, setPaymentTarget] = useState<'auto' | 'scolarite' | 'inscription'>('auto');
   const [planRows, setPlanRows] = useState<PlanRow[]>([]);
   const [planFirstDate, setPlanFirstDate] = useState(todayIso());
   const [financeError, setFinanceError] = useState('');
@@ -137,6 +139,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
     setPaymentRef('');
     setPayerName('');
     setPlanMode('none');
+    setPaymentTarget('auto');
     setPlanRows([]);
     setPlanFirstDate(todayIso());
     setFinanceError('');
@@ -165,6 +168,16 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
     }
   }, [open, student]);
 
+  const availableClasses = useMemo(
+    () =>
+      classes.filter((schoolClass) => {
+        if (student && schoolClass.id === student.classId) return true;
+        if (schoolClass.active === false || schoolClass.archivedAt) return false;
+        const level = levels.find((item) => item.id === schoolClass.levelId);
+        return !level || level.active !== false;
+      }),
+    [classes, levels, student],
+  );
   const selectedClass = classes.find((schoolClass) => schoolClass.id === form.classId);
 
   useEffect(() => {
@@ -173,10 +186,11 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
     setPreviewLoading(true);
     setPreview(null);
     enrollmentPreviewService
-      .get({ classId: form.classId })
+      .get({ classId: form.classId, enrollmentKind: 'inscription' })
       .then((data) => {
         if (!active) return;
         setPreview(data);
+        setPaymentTarget(data.kindTotals?.scolarite && data.items.some((item) => item.feeKind === 'scolarite') ? 'scolarite' : 'auto');
         const count = Math.min(4, Math.max(1, data.policy?.defaultInstallments ?? 3));
         setPlanMode(String(count) as '1' | '2' | '3' | '4');
         const firstDate = data.policy?.defaultDueDates[0] || todayIso();
@@ -213,26 +227,65 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
   const netAfterDiscount = Math.max(0, (preview?.totals.net ?? 0) - estimatedDiscount);
   const paidAmount = Math.round(Number(initialAmount) || 0);
   const remaining = Math.max(0, netAfterDiscount - paidAmount);
+  const adjustedKindTotals = useMemo(() => {
+    const result: Record<'inscription' | 'reinscription' | 'scolarite' | 'autre', number> = {
+      inscription: 0,
+      reinscription: 0,
+      scolarite: 0,
+      autre: 0,
+    };
+    if (!preview) return result;
+    const value = Number(discountValue) || 0;
+    preview.items.forEach((item) => {
+      let itemDiscount = 0;
+      if (discountType === 'pourcentage') {
+        itemDiscount = Math.round((item.gross * Math.min(100, Math.max(0, value))) / 100);
+      } else if (discountType === 'montant') {
+        const perPeriod = item.periods > 0 ? Math.round(item.gross / item.periods) : 0;
+        itemDiscount = Math.min(Math.round(value), perPeriod) * item.periods;
+      } else if (discountType === 'bourse' || discountType === 'exoneration') {
+        itemDiscount = item.gross;
+      }
+      const kind = item.feeKind ?? 'autre';
+      result[kind] += Math.max(0, item.net - itemDiscount);
+    });
+    return result;
+  }, [preview, discountType, discountValue]);
+  const kindTotals = adjustedKindTotals;
+  const hasSeparateKinds = Boolean(
+    preview && (kindTotals.inscription > 0 || kindTotals.reinscription > 0) && kindTotals.scolarite > 0,
+  );
+  const inscriptionNet = kindTotals.inscription + kindTotals.reinscription;
+  const paymentToTuition = !hasSeparateKinds
+    ? paidAmount
+    : paymentTarget === 'scolarite'
+      ? paidAmount
+      : paymentTarget === 'auto'
+        ? Math.max(0, paidAmount - inscriptionNet)
+        : 0;
+  const remainingToSchedule = hasSeparateKinds
+    ? Math.max(0, kindTotals.scolarite - paymentToTuition)
+    : remaining;
 
   // Proposition automatique d'échéancier sur le solde restant
   useEffect(() => {
     if (!isCreate) return;
-    if (planMode === 'none' || remaining <= 0) {
+    if (planMode === 'none' || remainingToSchedule <= 0) {
       setPlanRows([]);
       return;
     }
     const count = planMode === 'custom' ? Math.max(1, planRows.length || 1) : Number(planMode);
-    const base = Math.floor(remaining / count);
+    const base = Math.floor(remainingToSchedule / count);
     const next: PlanRow[] = [];
     for (let index = 0; index < count; index += 1) {
       next.push({
-        amount: String(index === count - 1 ? remaining - base * (count - 1) : base),
+        amount: String(index === count - 1 ? remainingToSchedule - base * (count - 1) : base),
         dueDate: addMonths(planFirstDate, index),
       });
     }
     setPlanRows(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planMode, remaining, planFirstDate, isCreate]);
+  }, [planMode, remainingToSchedule, planFirstDate, isCreate]);
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -319,7 +372,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
         return false;
       }
     }
-    if (target === 6 && remaining > 0 && planMode !== 'none') {
+    if (target === 6 && remainingToSchedule > 0 && planMode !== 'none') {
       const total = planRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
       if (planRows.length === 0) {
         setFinanceError('Ajoutez au moins une échéance.');
@@ -329,9 +382,9 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
         setFinanceError('Chaque échéance doit avoir un montant positif et une date valide.');
         return false;
       }
-      if (total !== remaining) {
+      if (total !== remainingToSchedule) {
         setFinanceError(
-          `La somme des échéances (${formatCurrency(total)}) doit correspondre exactement au solde restant (${formatCurrency(remaining)}).`,
+          `La somme des échéances (${formatCurrency(total)}) doit correspondre exactement au solde de scolarité à répartir (${formatCurrency(remainingToSchedule)}).`,
         );
         return false;
       }
@@ -389,7 +442,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
               ]
             : [];
         const plan =
-          remaining > 0 && planMode !== 'none'
+          remainingToSchedule > 0 && planMode !== 'none'
             ? {
                 label: `Plan de paiement — ${selectedClass?.name ?? 'inscription'}`,
                 installments: planRows.map((row) => ({
@@ -402,6 +455,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
           ...basePayload,
           enrollment: {
             academicYearId: selectedClass?.academicYearId,
+            enrollmentKind: 'inscription',
             initialPayment:
               paidAmount > 0
                 ? {
@@ -411,6 +465,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
                     date: paymentDate,
                     payerName: payerName.trim() || form.parentName.trim(),
                     transactionRef: paymentRef.trim(),
+                    ...(paymentTarget !== 'auto' ? { feeKind: paymentTarget } : {}),
                   }
                 : { amount: 0 },
             discounts,
@@ -502,7 +557,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
     <div className="grid gap-4 sm:grid-cols-2">
       <Select label="Classe" required value={form.classId} onChange={(event) => set('classId', event.target.value)} error={errors.classId} fieldClassName="sm:col-span-2">
         <option value="">Sélectionner une classe…</option>
-        {classes.map((schoolClass) => (
+        {availableClasses.map((schoolClass) => (
           <option key={schoolClass.id} value={schoolClass.id}>{schoolClass.name}</option>
         ))}
       </Select>
@@ -578,6 +633,15 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
               <div className="flex flex-wrap gap-2">
                 <Badge tone="neutral">Total brut : {formatCurrency(preview.totals.gross)}</Badge>
                 <Badge tone="royal">Total net : {formatCurrency(preview.totals.net)}</Badge>
+                {preview.kindTotals?.inscription ? (
+                  <Badge tone="neutral">Inscription : {formatCurrency(preview.kindTotals.inscription)}</Badge>
+                ) : null}
+                {preview.kindTotals?.reinscription ? (
+                  <Badge tone="neutral">Réinscription : {formatCurrency(preview.kindTotals.reinscription)}</Badge>
+                ) : null}
+                {preview.kindTotals?.scolarite ? (
+                  <Badge tone="success">Scolarité : {formatCurrency(preview.kindTotals.scolarite)}</Badge>
+                ) : null}
                 {preview.minInitialAmount > 0 ? (
                   <Badge tone="warning">Minimum à l’inscription : {formatCurrency(preview.minInitialAmount)}</Badge>
                 ) : null}
@@ -660,6 +724,16 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
                 <option key={value} value={value}>{label}</option>
               ))}
             </Select>
+            <Select
+              label="Affecter le versement à"
+              value={paymentTarget}
+              onChange={(event) => setPaymentTarget(event.target.value as 'auto' | 'scolarite' | 'inscription')}
+              hint={hasSeparateKinds ? 'Les frais d’inscription et la scolarité ont des soldes séparés.' : undefined}
+            >
+              <option value="auto">Répartition automatique (plus ancienne facture)</option>
+              <option value="scolarite">Scolarité</option>
+              <option value="inscription">Inscription</option>
+            </Select>
             {paymentMethod === 'autre' ? (
               <Input label="Précisez le moyen" value={paymentMethodLabel} onChange={(event) => setPaymentMethodLabel(event.target.value)} />
             ) : null}
@@ -669,6 +743,11 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
           </div>
           <div className="rounded-lg border border-line bg-slate-50/60 p-3 text-xs text-slate-600">
             Solde restant après versement : <strong className="text-navy-900">{formatCurrency(remaining)}</strong>
+            {hasSeparateKinds ? (
+              <span className="ml-2 text-slate-500">
+                dont solde de scolarité à échelonner : {formatCurrency(remainingToSchedule)}
+              </span>
+            ) : null}
           </div>
         </section>
       );
@@ -678,9 +757,9 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
         <section className="space-y-4">
           <h3 className="text-sm font-semibold text-navy-900">Étape 6 — Plan de paiement du solde</h3>
           <p className="text-xs text-slate-500">
-            Solde restant à répartir : <strong className="text-navy-900">{formatCurrency(remaining)}</strong>. Vous pouvez modifier librement montants et dates.
+            Solde de scolarité restant à répartir : <strong className="text-navy-900">{formatCurrency(remainingToSchedule)}</strong>. Vous pouvez modifier librement montants et dates.
           </p>
-          {remaining > 0 ? (
+          {remainingToSchedule > 0 ? (
             <>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Select label="Répartition" value={planMode} onChange={(event) => setPlanMode(event.target.value as typeof planMode)}>
@@ -752,7 +831,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
                   </button>
                   <p className="text-[11px] text-slate-400">
                     Somme des échéances : {formatCurrency(planRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0))}{' '}
-                    — doit correspondre exactement au solde restant ({formatCurrency(remaining)}).
+                    — doit correspondre exactement au solde de scolarité restant ({formatCurrency(remainingToSchedule)}).
                   </p>
                 </div>
               ) : null}
@@ -779,7 +858,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
           <div><dt className="text-slate-400">Versement à l’inscription</dt><dd className="font-medium text-slate-800">{formatCurrency(paidAmount)} {paidAmount > 0 ? `(${PAYMENT_METHOD_LABELS[paymentMethod]})` : ''}</dd></div>
           <div><dt className="text-slate-400">Solde restant</dt><dd className="font-semibold text-rose-600">{formatCurrency(remaining)}</dd></div>
         </dl>
-        {remaining > 0 && planMode !== 'none' && planRows.length > 0 ? (
+        {remainingToSchedule > 0 && planMode !== 'none' && planRows.length > 0 ? (
           <div className="rounded-lg border border-line p-3">
             <p className="text-xs font-semibold text-slate-700">Échéancier prévu ({planRows.length} tranche(s))</p>
             <ul className="mt-2 space-y-1 text-[11px] text-slate-600">
@@ -788,7 +867,7 @@ export function StudentFormModal({ open, onClose, student, classes, onSaved }: S
               ))}
             </ul>
           </div>
-        ) : remaining > 0 ? (
+        ) : remainingToSchedule > 0 ? (
           <p className="text-[11px] text-slate-500">Aucun échéancier ne sera créé maintenant ; le solde restera dû sur les factures.</p>
         ) : null}
         <p className="text-[11px] text-slate-400">

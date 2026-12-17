@@ -56,9 +56,9 @@ import { formatDate, normalize } from '@/utils/format';
 type ReportStatus = 'incomplet' | 'pret' | 'genere' | 'valide';
 
 const STATUS_META: Record<ReportStatus, { label: string; tone: BadgeTone }> = {
-  incomplet: { label: 'Notes incomplètes', tone: 'warning' },
-  pret: { label: 'Prêt à générer', tone: 'info' },
-  genere: { label: 'Généré', tone: 'royal' },
+  incomplet: { label: 'Brouillon — notes incomplètes', tone: 'warning' },
+  pret: { label: 'Brouillon', tone: 'info' },
+  genere: { label: 'Brouillon (généré)', tone: 'royal' },
   valide: { label: 'Validé', tone: 'success' },
 };
 
@@ -112,6 +112,7 @@ export function ReportCardsPage() {
   const [includeIncomplete, setIncludeIncomplete] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [validatingId, setValidatingId] = useState('');
+  const [publishing, setPublishing] = useState(false);
   const [reopenTarget, setReopenTarget] = useState<ReportCardSnapshot | null>(null);
   const [reopenReason, setReopenReason] = useState('');
   const [reopening, setReopening] = useState(false);
@@ -371,6 +372,19 @@ export function ReportCardsPage() {
     }
   };
 
+  const publishSnapshot = async (snapshotId: string) => {
+    setPublishing(true);
+    try {
+      await academicsService.publishSnapshot(snapshotId);
+      toast.success('Bulletin publié. Il est désormais figé et visible comme version publiée.');
+      refresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Publication impossible.');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const confirmReopen = async () => {
     if (!reopenTarget) return;
     if (reopenReason.trim().length < 3) {
@@ -478,6 +492,7 @@ export function ReportCardsPage() {
             <CardBody className="space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <Badge tone={STATUS_META[previewRow.status].tone}>{STATUS_META[previewRow.status].label}</Badge>
+                {previewRow.active?.publishedAt ? <Badge tone="success">Publié</Badge> : null}
                 <Badge tone="neutral">{cycleLabel(selectedClass ? cycleOfClass(levels, selectedClass) : 'college')}</Badge>
                 {selectedClass && selectedLevel ? (
                   <Badge tone="neutral">
@@ -530,6 +545,17 @@ export function ReportCardsPage() {
                     onClick={() => void generate([previewRow.report.student.id])}
                   >
                     Générer le bulletin
+                  </Button>
+                ) : null}
+                {canManage && previewRow.active?.reason === 'validation' && !previewRow.active.publishedAt ? (
+                  <Button
+                    variant="success"
+                    size="sm"
+                    icon={<CheckCircle2 size={14} />}
+                    loading={publishing}
+                    onClick={() => void publishSnapshot(previewRow.active!.id)}
+                  >
+                    Publier le bulletin
                   </Button>
                 ) : null}
                 {canManage && previewRow.active ? (
