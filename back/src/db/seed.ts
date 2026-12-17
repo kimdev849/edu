@@ -79,6 +79,7 @@ export function seedDatabase(): Database {
     invoices: [],
     payments: [],
     discounts: [],
+    familyDiscountRules: [],
     installmentPlans: [],
     installments: [],
     reminders: [],

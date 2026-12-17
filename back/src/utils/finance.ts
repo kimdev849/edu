@@ -470,6 +470,73 @@ export function generateStudentInvoices(
 }
 
 /** Facturation complète d'une inscription : tarifs individuels puis échéances. */
+export function applyFamilyDiscountRules(
+  db: Database,
+  student: Student,
+  academicYearId: string,
+  actor: string,
+): void {
+  const siblings = db.students.filter(
+    (item) => item.status === 'actif' && familyKeyFor(item) === familyKeyFor(student),
+  );
+  if (siblings.length < 2) return;
+  const ordered = siblings.slice().sort((a, b) => (a.enrollmentDate || a.createdAt).localeCompare(b.enrollmentDate || b.createdAt));
+  const rank = ordered.findIndex((item) => item.id === student.id) + 1;
+  if (rank < 1) return;
+  const year = db.academicYears.find((item) => item.id === academicYearId);
+  const scolariteCategory = db.feeCategories.find((category) => category.systemKind === 'scolarite');
+  const rules = (db.familyDiscountRules ?? []).filter(
+    (rule) =>
+      rule.active &&
+      (rule.academicYearId === null || rule.academicYearId === academicYearId) &&
+      rule.fromChildRank <= rank,
+  );
+  for (const rule of rules) {
+    const targetCategoryIds =
+      rule.categoryIds && rule.categoryIds.length > 0
+        ? rule.categoryIds
+        : rule.scope === 'scolarite'
+          ? [scolariteCategory?.id].filter(Boolean) as string[]
+          : [null];
+    for (const targetCategoryId of targetCategoryIds) {
+      const already = db.discounts.some(
+        (discount) =>
+          discount.studentId === student.id &&
+          discount.academicYearId === academicYearId &&
+          (discount.categoryId ?? null) === (targetCategoryId ?? null) &&
+          discount.reason.includes(`fdr:${rule.id}`),
+      );
+      if (already) continue;
+      const discount: Discount = {
+        id: uid('dsc'),
+        studentId: student.id,
+        academicYearId,
+        categoryId: targetCategoryId,
+        feeStructureId: null,
+        type: rule.type,
+        value: rule.value,
+        amount: 0,
+        reason: `Règle familiale automatique (fdr:${rule.id}) — ${rule.type === 'pourcentage' ? `${rule.value} %` : `${rule.value} FCFA`} à partir du ${rule.fromChildRank}e enfant`,
+        grantedBy: actor,
+        validFrom: year?.startDate ?? todayIso(),
+        validTo: year?.endDate ?? '',
+        createdAt: new Date().toISOString(),
+      };
+      db.discounts.push(discount);
+      logFinancialActivity(db, {
+        type: 'reduction',
+        title: 'Réduction familiale automatique',
+        description: `${student.firstName} ${student.lastName} — rang ${rank} dans la fratrie — ${discount.reason}`,
+        amount: rule.value,
+        actor,
+        studentId: student.id,
+        invoiceId: null,
+        paymentId: null,
+      });
+    }
+  }
+}
+
 export function enrollStudentFinances(
   db: Database,
   student: Student,
@@ -478,6 +545,7 @@ export function enrollStudentFinances(
   enrollmentKind: EnrollmentKind = 'all',
 ): { fees: number; invoices: number } {
   const fees = buildStudentFees(db, student, academicYearId, actor, enrollmentKind);
+  applyFamilyDiscountRules(db, student, academicYearId, actor);
   const invoices = generateStudentInvoices(db, student, academicYearId, actor);
   return { fees: fees.length, invoices };
 }
@@ -1166,6 +1234,7 @@ type FinanceStore = Pick<
   | 'invoices'
   | 'payments'
   | 'discounts'
+  | 'familyDiscountRules'
   | 'installmentPlans'
   | 'installments'
   | 'reminders'
@@ -1319,6 +1388,7 @@ export function migrateFinanceData(db: FinanceStore): void {
   });
 
   db.discounts = db.discounts ?? [];
+  db.familyDiscountRules = db.familyDiscountRules ?? [];
   db.installmentPlans = db.installmentPlans ?? [];
   db.installments = db.installments ?? [];
   db.reminders = db.reminders ?? [];

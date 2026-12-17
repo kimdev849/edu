@@ -460,6 +460,37 @@ export const discountsService = {
   },
 };
 
+export interface FamilyDiscountRule {
+  id: string;
+  academicYearId: string | null;
+  fromChildRank: number;
+  type: 'pourcentage' | 'montant';
+  value: number;
+  scope: 'scolarite' | 'toutes';
+  categoryIds: string[];
+  active: boolean;
+  createdAt: string;
+  createdBy: string;
+}
+
+export const familyDiscountRulesService = {
+  list: (filters: FinanceQuery = {}) =>
+    apiRequest<FamilyDiscountRule[]>(`/finance/family-discount-rules${query(filters)}`),
+  create: (input: Partial<FamilyDiscountRule>) =>
+    apiMutate<FamilyDiscountRule>('/finance/family-discount-rules', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  update: (id: string, input: Partial<FamilyDiscountRule>) =>
+    apiMutate<FamilyDiscountRule>(`/finance/family-discount-rules/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+  remove: async (id: string) => {
+    await apiMutate<void>(`/finance/family-discount-rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+};
+
 // ---------------------------------------------------------------------------
 // Compte élève et journal
 // ---------------------------------------------------------------------------

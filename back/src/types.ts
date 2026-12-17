@@ -483,6 +483,21 @@ export interface StudentFee {
 }
 
 /** Réduction, bourse ou exonération accordée à un élève. */
+export interface FamilyDiscountRule {
+  id: string;
+  academicYearId: string | null;
+  /** Rang à partir duquel la réduction s'applique (2 = à partir du 2e enfant). */
+  fromChildRank: number;
+  type: 'pourcentage' | 'montant';
+  value: number;
+  /** Portée : scolarité uniquement ou toutes les catégories. */
+  scope: 'scolarite' | 'toutes';
+  categoryIds: string[];
+  active: boolean;
+  createdAt: string;
+  createdBy: string;
+}
+
 export interface Discount {
   id: string;
   studentId: string;
@@ -801,6 +816,7 @@ export interface Database {
   invoices: Invoice[];
   payments: Payment[];
   discounts: Discount[];
+  familyDiscountRules: FamilyDiscountRule[];
   installmentPlans: InstallmentPlan[];
   installments: Installment[];
   reminders: Reminder[];

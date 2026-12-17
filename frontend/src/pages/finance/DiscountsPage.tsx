@@ -4,6 +4,8 @@ import type { AcademicYear, Discount, FeeCategory, Student } from '@/types';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
+import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
 import { Select } from '@/components/ui/Input';
 import { SearchInput } from '@/components/ui/SearchInput';
@@ -15,7 +17,7 @@ import { useDataVersion } from '@/hooks/useDataVersion';
 import { useToast } from '@/hooks/useToast';
 import { academicsService } from '@/services/academics.service';
 import { studentsService } from '@/services/students.service';
-import { discountsService, feeCategoriesService } from '@/services/finance.service';
+import { discountsService, familyDiscountRulesService, type FamilyDiscountRule, feeCategoriesService } from '@/services/finance.service';
 import { exportToExcel } from '@/utils/excel';
 import { formatCurrency, formatDate, formatNumber } from '@/utils/format';
 import { DiscountModal } from '@/modules/finance/DiscountModal';
@@ -48,6 +50,16 @@ export function DiscountsPage() {
   const [yearId, setYearId] = useState('');
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [familyRules, setFamilyRules] = useState<FamilyDiscountRule[]>([]);
+  const [familyModalOpen, setFamilyModalOpen] = useState(false);
+  const [familySaving, setFamilySaving] = useState(false);
+  const [familyForm, setFamilyForm] = useState({
+    academicYearId: '',
+    fromChildRank: '2',
+    type: 'pourcentage' as 'pourcentage' | 'montant',
+    value: '10',
+    scope: 'scolarite' as 'scolarite' | 'toutes',
+  });
 
   useEffect(() => {
     let active = true;
@@ -69,6 +81,12 @@ export function DiscountsPage() {
 
   useEffect(() => {
     let active = true;
+    familyDiscountRulesService
+      .list({ academicYearId: yearId === 'all' ? undefined : yearId })
+      .then((list) => {
+        if (active) setFamilyRules(list);
+      })
+      .catch(() => undefined);
     setLoading(true);
     discountsService
       .list({ academicYearId: yearId || undefined })
@@ -214,6 +232,9 @@ export function DiscountsPage() {
             <Button icon={<Plus size={15} />} onClick={() => setModalOpen(true)} disabled={!canManage}>
               Accorder une réduction
             </Button>
+            <Button variant="secondary" onClick={() => setFamilyModalOpen(true)} disabled={!canManage}>
+              Règles familiales
+            </Button>
           </>
         }
       />
@@ -261,6 +282,131 @@ export function DiscountsPage() {
         categories={categories}
         defaultYearId={yearId === 'all' ? undefined : yearId}
       />
+
+      <Modal
+        open={familyModalOpen}
+        onClose={() => setFamilyModalOpen(false)}
+        title="Règles de réduction familiale automatique"
+        description="Appliquées automatiquement à l'inscription selon le rang de l'enfant dans la fratrie."
+        size="lg"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setFamilyModalOpen(false)}>
+              Fermer
+            </Button>
+            <Button
+              loading={familySaving}
+              onClick={async () => {
+                setFamilySaving(true);
+                try {
+                  await familyDiscountRulesService.create({
+                    academicYearId: familyForm.academicYearId || null,
+                    fromChildRank: Number(familyForm.fromChildRank) || 2,
+                    type: familyForm.type,
+                    value: Number(familyForm.value) || 0,
+                    scope: familyForm.scope,
+                    categoryIds: [],
+                    active: true,
+                  });
+                  toast.success('Règle enregistrée.');
+                  const list = await familyDiscountRulesService.list({
+                    academicYearId: yearId === 'all' ? undefined : yearId,
+                  });
+                  setFamilyRules(list);
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : 'Enregistrement impossible.');
+                } finally {
+                  setFamilySaving(false);
+                }
+              }}
+            >
+              Ajouter la règle
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Select
+              label="Année scolaire (vide = toutes)"
+              value={familyForm.academicYearId}
+              onChange={(event) => setFamilyForm((current) => ({ ...current, academicYearId: event.target.value }))}
+            >
+              <option value="">Toutes les années</option>
+              {years.map((year) => (
+                <option key={year.id} value={year.id}>
+                  {year.name}
+                </option>
+              ))}
+            </Select>
+            <Input
+              label="À partir du (rang)"
+              type="number"
+              min={2}
+              value={familyForm.fromChildRank}
+              onChange={(event) => setFamilyForm((current) => ({ ...current, fromChildRank: event.target.value }))}
+            />
+            <Select
+              label="Type"
+              value={familyForm.type}
+              onChange={(event) => setFamilyForm((current) => ({ ...current, type: event.target.value as 'pourcentage' | 'montant' }))}
+            >
+              <option value="pourcentage">Pourcentage</option>
+              <option value="montant">Montant fixe</option>
+            </Select>
+            <Input
+              label={familyForm.type === 'pourcentage' ? 'Pourcentage (%)' : 'Montant (FCFA)'}
+              type="number"
+              min={0}
+              value={familyForm.value}
+              onChange={(event) => setFamilyForm((current) => ({ ...current, value: event.target.value }))}
+            />
+            <Select
+              label="Portée"
+              value={familyForm.scope}
+              onChange={(event) => setFamilyForm((current) => ({ ...current, scope: event.target.value as 'scolarite' | 'toutes' }))}
+            >
+              <option value="scolarite">Scolarité uniquement</option>
+              <option value="toutes">Toutes les catégories</option>
+            </Select>
+          </div>
+          <div className="divide-y divide-slate-100 rounded-lg border border-line">
+            {familyRules.length === 0 ? (
+              <p className="px-3 py-4 text-xs text-slate-400">Aucune règle configurée.</p>
+            ) : (
+              familyRules.map((rule) => (
+                <div key={rule.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                  <div className="text-xs">
+                    <p className="font-medium text-slate-800">
+                      À partir du {rule.fromChildRank}e enfant — {rule.type === 'pourcentage' ? `${rule.value} %` : formatCurrency(rule.value)}
+                    </p>
+                    <p className="text-slate-400">
+                      {rule.scope === 'scolarite' ? 'Scolarité' : 'Toutes catégories'} · {rule.academicYearId ? 'Année spécifique' : 'Toutes années'}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Supprimer"
+                    disabled={!canManage}
+                    onClick={async () => {
+                      try {
+                        await familyDiscountRulesService.remove(rule.id);
+                        setFamilyRules((current) => current.filter((item) => item.id !== rule.id));
+                        toast.success('Règle supprimée.');
+                      } catch (error) {
+                        toast.error(error instanceof Error ? error.message : 'Suppression impossible.');
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </Modal>
     </>
   );
 }

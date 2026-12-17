@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import type {
   Discount,
   Expense,
+  FamilyDiscountRule,
   FeeCategory,
   FeePeriodicity,
   FeeStructure,
@@ -1456,6 +1457,103 @@ financeRouter.delete(
     res.status(204).end();
   }),
 );
+
+// ---------------------------------------------------------------------------
+// Règles de réduction familiale automatique
+// ---------------------------------------------------------------------------
+
+financeRouter.get(
+  '/family-discount-rules',
+  requirePermission('finance.view'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const yearId = yearParam(req.query.academicYearId);
+    res.json(
+      (db.familyDiscountRules ?? [])
+        .filter((rule) => !yearId || !rule.academicYearId || rule.academicYearId === yearId)
+        .sort((a, b) => a.fromChildRank - b.fromChildRank),
+    );
+  }),
+);
+
+financeRouter.post(
+  '/family-discount-rules',
+  requirePermission('finance.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const input = (req.body ?? {}) as Partial<FamilyDiscountRule>;
+    const fromChildRank = Math.max(2, Math.round(Number(input.fromChildRank) || 2));
+    assert(input.type === 'pourcentage' || input.type === 'montant', 400, 'Type de réduction invalide.');
+    const value = Math.round(Number(input.value) || 0);
+    if (input.type === 'pourcentage') assert(value > 0 && value <= 100, 400, 'Le pourcentage doit être compris entre 1 et 100.');
+    if (input.type === 'montant') assert(value > 0, 400, 'Le montant doit être supérieur à zéro.');
+    const scope = input.scope === 'toutes' ? 'toutes' : 'scolarite';
+    const academicYearId = input.academicYearId || null;
+    if (academicYearId) {
+      assert(db.academicYears.some((year) => year.id === academicYearId), 400, 'Année scolaire introuvable.');
+    }
+    const rule: FamilyDiscountRule = {
+      id: uid('fdr'),
+      academicYearId,
+      fromChildRank,
+      type: input.type,
+      value,
+      scope,
+      categoryIds: Array.isArray(input.categoryIds) ? input.categoryIds : [],
+      active: input.active ?? true,
+      createdAt: new Date().toISOString(),
+      createdBy: currentUser(res).name,
+    };
+    db.familyDiscountRules = [...(db.familyDiscountRules ?? []), rule];
+    await saveDb(db);
+    res.status(201).json(rule);
+  }),
+);
+
+financeRouter.put(
+  '/family-discount-rules/:id',
+  requirePermission('finance.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const rule = (db.familyDiscountRules ?? []).find((item) => item.id === req.params.id);
+    assert(rule, 404, 'Règle introuvable.');
+    const input = (req.body ?? {}) as Partial<FamilyDiscountRule>;
+    if (input.fromChildRank !== undefined) rule.fromChildRank = Math.max(2, Math.round(Number(input.fromChildRank) || rule.fromChildRank));
+    if (input.type !== undefined) {
+      assert(input.type === 'pourcentage' || input.type === 'montant', 400, 'Type de réduction invalide.');
+      rule.type = input.type;
+    }
+    if (input.value !== undefined) {
+      const value = Math.round(Number(input.value) || 0);
+      if (rule.type === 'pourcentage') assert(value > 0 && value <= 100, 400, 'Le pourcentage doit être compris entre 1 et 100.');
+      if (rule.type === 'montant') assert(value > 0, 400, 'Le montant doit être supérieur à zéro.');
+      rule.value = value;
+    }
+    if (input.scope !== undefined) rule.scope = input.scope === 'toutes' ? 'toutes' : 'scolarite';
+    if (input.active !== undefined) rule.active = Boolean(input.active);
+    if (input.categoryIds !== undefined && Array.isArray(input.categoryIds)) rule.categoryIds = input.categoryIds;
+    if (input.academicYearId !== undefined) {
+      const yearId = input.academicYearId || null;
+      if (yearId) assert(db.academicYears.some((year) => year.id === yearId), 400, 'Année scolaire introuvable.');
+      rule.academicYearId = yearId;
+    }
+    await saveDb(db);
+    res.json(rule);
+  }),
+);
+
+financeRouter.delete(
+  '/family-discount-rules/:id',
+  requirePermission('finance.manage'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    assert((db.familyDiscountRules ?? []).some((item) => item.id === req.params.id), 404, 'Règle introuvable.');
+    db.familyDiscountRules = (db.familyDiscountRules ?? []).filter((item) => item.id !== req.params.id);
+    await saveDb(db);
+    res.status(204).end();
+  }),
+);
+
 
 // ---------------------------------------------------------------------------
 // Compte financier de l'élève et journal
